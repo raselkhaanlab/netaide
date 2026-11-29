@@ -1,0 +1,323 @@
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import font as tkfont
+from tkinter import ttk
+
+PALETTES = {
+    "light": {
+        "background": "#f6f5f2", "surface": "#ffffff",
+        "stripe": "#f9f8f6", "hover": "#e7e4de", "border": "#dcd8d0", "control": "#807a70",
+        "text": "#1c1917", "muted": "#54504a",
+        "accent": "#0f766e", "accent_hover": "#0c655e", "accent_pressed": "#0a544e",
+        "on_accent": "#ffffff", "soft": "#d5eee9", "soft_text": "#0b4a45",
+        "selection": "#cfebe5", "danger": "#a81c12", "danger_soft": "#fcebe9",
+        "on_danger": "#ffffff", "warning": "#8a4b08", "success": "#166534",
+        "focus": "#b45309",
+    },
+    "dark": {
+        "background": "#141618", "surface": "#1f2327",
+        "stripe": "#24292e", "hover": "#30363c", "border": "#353b42", "control": "#7b848e",
+        "text": "#eeece8", "muted": "#bab6ae",
+        "accent": "#2dd4bf", "accent_hover": "#5eead4", "accent_pressed": "#14b8a6",
+        "on_accent": "#04211d", "soft": "#12433e", "soft_text": "#bdf5eb",
+        "selection": "#17463f", "danger": "#ff9d94", "danger_soft": "#43201d",
+        "on_danger": "#2a0503", "warning": "#fbbf24", "success": "#4ade80",
+        "focus": "#fbbf24",
+    },
+    "contrast": {
+        "background": "#000000", "surface": "#000000",
+        "stripe": "#141414", "hover": "#2b2b2b", "border": "#8c8c8c", "control": "#ffffff",
+        "text": "#ffffff", "muted": "#e8e8e8",
+        "accent": "#ffd60a", "accent_hover": "#ffe45c", "accent_pressed": "#e6c000",
+        "on_accent": "#000000", "soft": "#3a3000", "soft_text": "#ffe45c",
+        "selection": "#003a8c", "danger": "#ffb3ab", "danger_soft": "#3a0000",
+        "on_danger": "#000000", "warning": "#ffd60a", "success": "#6dff9d",
+        "focus": "#00e5ff",
+    },
+}
+
+
+def contrast(first, second):
+    """WCAG 2 contrast ratio between two #rrggbb colours."""
+    def luminance(colour):
+        linear = [
+            c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+            for c in (v / 255 for v in _channels(colour))
+        ]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+SAMPLES = 4
+
+
+def _channels(colour):
+    return [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def _inside(x, y, size, inset, radius):
+    low, high = inset, size - inset
+    if not (low <= x <= high and low <= y <= high):
+        return False
+    near_x = min(max(x, low + radius), high - radius)
+    near_y = min(max(y, low + radius), high - radius)
+    return (x - near_x) ** 2 + (y - near_y) ** 2 <= radius ** 2
+
+
+def rounded_pixels(size, radius, fill, border, background, width=1):
+    palette = [_channels(c) for c in (fill, border, background)]
+    rows = []
+    for row in range(size):
+        pixels = []
+        for column in range(size):
+            total = [0, 0, 0]
+            for sy in range(SAMPLES):
+                for sx in range(SAMPLES):
+                    x = column + (sx + 0.5) / SAMPLES
+                    y = row + (sy + 0.5) / SAMPLES
+                    if _inside(x, y, size, width, max(radius - width, 0)):
+                        colour = palette[0]
+                    elif _inside(x, y, size, 0, radius):
+                        colour = palette[1]
+                    else:
+                        colour = palette[2]
+                    total = [a + b for a, b in zip(total, colour, strict=True)]
+            pixels.append("#" + "".join(f"{round(v / SAMPLES ** 2):02x}" for v in total))
+        rows.append(pixels)
+    return rows
+
+
+def _distance(x, y, start, end):
+    (ax, ay), (bx, by) = start, end
+    dx, dy = bx - ax, by - ay
+    along = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+    return ((x - ax - along * dx) ** 2 + (y - ay - along * dy) ** 2) ** 0.5
+
+
+def chevron_pixels(width, height, stroke, colour, background):
+    half = stroke / 2
+    tip = (width / 2, height - half - 0.5)
+    arms = ((half + 0.5, half + 0.5), (width - half - 0.5, half + 0.5))
+    front, back = _channels(colour), _channels(background)
+    rows = []
+    for row in range(height):
+        pixels = []
+        for column in range(width):
+            hits = sum(
+                min(_distance(column + (sx + 0.5) / SAMPLES, row + (sy + 0.5) / SAMPLES,
+                              arm, tip) for arm in arms) <= half
+                for sy in range(SAMPLES) for sx in range(SAMPLES)
+            )
+            share = hits / SAMPLES ** 2
+            mixed = [round(f * share + b * (1 - share)) for f, b in zip(front, back, strict=True)]
+            pixels.append("#" + "".join(f"{v:02x}" for v in mixed) if hits else None)
+        rows.append(pixels)
+    return rows
+
+
+def _font_family(root):
+    if root.tk.call("tk", "windowingsystem") == "aqua":
+        return tkfont.nametofont("TkDefaultFont", root=root).actual("family")
+    available = set(tkfont.families(root))
+    for family in ("Inter", "Segoe UI", "Ubuntu Sans", "Ubuntu", "Noto Sans", "DejaVu Sans"):
+        if family in available:
+            return family
+    return tkfont.nametofont("TkDefaultFont", root=root).actual("family")
+
+
+class Theme:
+    def __init__(self, root, name="light", zoom=100):
+        self.root = root
+        self.name = name
+        self.colors = c = PALETTES[name]
+        aqua = root.tk.call("tk", "windowingsystem") == "aqua"
+        display = 1.0 if aqua else max(1.0, root.winfo_fpixels("1i") / 96)
+        self.scale = display * zoom / 100
+        base = round((13 if aqua else 10) * zoom / 100)
+        family = _font_family(root)
+        self.body = (family, base)
+        self.small = (family, base - 1)
+        self.bold = (family, base, "bold")
+        self.heading = (family, base + 3, "bold")
+        self.title = (family, base + 7, "bold")
+        self.style = ttk.Style(root)
+        # Image elements cannot be redefined, so each look gets its own ttk theme, built once.
+        ttk_name = f"hosts-{name}-{zoom}"
+        self._new = ttk_name not in self.style.theme_names()
+        if self._new:
+            self.style.theme_create(ttk_name, parent="clam")
+        self.style.theme_use(ttk_name)
+        if not hasattr(root, "_theme_images"):
+            root._theme_images = []
+        root.configure(background=c["background"])
+        root.option_add("*Toplevel.background", c["surface"])
+        if self._new:
+            self._configure()
+
+    def px(self, value):
+        return round(value * self.scale)
+
+    def chevron(self):
+        """A smooth downward chevron; pixels outside the stroke stay transparent."""
+        name = f"{self.name}-{self.scale}"
+        cache = self.root.__dict__.setdefault("_chevrons", {})
+        if name not in cache:
+            width, height = self.px(14), self.px(9)
+            image = tk.PhotoImage(master=self.root, width=width, height=height)
+            rows = chevron_pixels(width, height, self.px(2) * 0.9,
+                                  self.colors["muted"], self.colors["surface"])
+            for y, row in enumerate(rows):
+                for x, colour in enumerate(row):
+                    if colour:
+                        image.put(colour, (x, y))
+            cache[name] = image
+        return cache[name]
+
+    def _image(self, fill, border, background, radius=8, width=1):
+        radius = self.px(radius)
+        size = radius * 2 + self.px(8)
+        image = tk.PhotoImage(master=self.root, width=size, height=size)
+        rows = rounded_pixels(size, radius, fill, border, background, width)
+        image.put(" ".join("{" + " ".join(row) + "}" for row in rows))
+        self.root._theme_images.append(image)
+        return image
+
+    def _surface(self, style, element, normal, *states, radius=8):
+        name = f"{style}.surface"
+        self.style.element_create(
+            name, "image", normal, *states,
+            border=self.px(radius) + 1, padding=0, sticky="nswe",
+        )
+        self.style.layout(style, [(name, {"sticky": "nswe", "children": [
+            (f"{element}.padding", {"sticky": "nswe", "children": [
+                (f"{element}.{'textarea' if element == 'Entry' else 'label'}",
+                 {"sticky": "nswe"})]})]})])
+
+    def _button(self, name, behind, text, fill, border, hover, pressed):
+        c, ring = self.colors, self.px(2)
+        style = f"{name}.TButton"
+        self._surface(
+            style, "Button",
+            self._image(fill, border, behind),
+            ("disabled", self._image(behind, c["border"], behind)),
+            ("pressed", self._image(pressed, border, behind)),
+            ("focus", self._image(fill, c["focus"], behind, width=ring + 1)),
+            ("active", self._image(hover, border, behind)),
+        )
+        self.style.configure(style, font=self.bold, foreground=text, background=behind,
+                             padding=(self.px(16), self.px(8)), anchor="center")
+        self.style.map(style, foreground=[("disabled", c["muted"])],
+                       background=[("active", behind)])
+
+    def _configure(self):
+        style, c, px = self.style, self.colors, self.px
+        ring = px(2)
+        style.configure(".", font=self.body, background=c["background"], foreground=c["text"],
+                        troughcolor=c["surface"], focuscolor=c["focus"])
+
+        for prefix, behind in (("", c["background"]), ("Dialog", c["surface"])):
+            self._button(f"{prefix}Primary", behind, c["on_accent"], c["accent"], c["accent"],
+                         c["accent_hover"], c["accent_pressed"])
+            self._button(f"{prefix}Secondary", behind, c["text"], c["surface"], c["control"],
+                         c["hover"], c["hover"])
+            self._button(f"{prefix}Danger", behind, c["danger"], c["surface"], c["danger"],
+                         c["danger_soft"], c["danger_soft"])
+        self._button("DialogDestroy", c["surface"], c["on_danger"], c["danger"], c["danger"],
+                     c["danger"], c["danger"])
+        for full, element, behind, idle, anchor, padding in (
+            ("Segment.TRadiobutton", "Radiobutton", c["background"], c["control"], "center",
+             (px(14), px(6))),
+            ("Option.TRadiobutton", "Radiobutton", c["surface"], c["border"], "w",
+             (px(18), px(14))),
+        ):
+            self._surface(
+                full, element,
+                self._image(c["surface"], idle, behind),
+                (("selected", "focus"),
+                 self._image(c["soft"], c["focus"], behind, width=ring + 1)),
+                ("selected", self._image(c["soft"], c["accent"], behind, width=ring)),
+                ("focus", self._image(c["surface"], c["focus"], behind, width=ring + 1)),
+                ("active", self._image(c["hover"], idle, behind)),
+            )
+            style.configure(full, font=self.body, foreground=c["text"], background=behind,
+                            padding=padding, anchor=anchor)
+            style.map(full, foreground=[("selected", c["soft_text"])],
+                      background=[("active", behind)])
+
+        self._button("Select", c["background"], c["text"], c["surface"], c["control"],
+                     c["hover"], c["hover"])
+        style.configure("Select.TButton", font=self.body, padding=(px(14), px(6)))
+
+        for name, behind in (("Search", c["background"]), ("Combo", c["surface"])):
+            full = f"{name}.TEntry"
+            self._surface(
+                full, "Entry",
+                self._image(c["surface"], c["control"], behind),
+                ("disabled", self._image(c["stripe"], c["border"], behind)),
+                ("focus", self._image(c["surface"], c["focus"], behind, width=ring)),
+            )
+            right = px(38) if name == "Combo" else px(12)
+            style.configure(full, padding=(px(12), px(9), right, px(9)), foreground=c["text"],
+                            insertcolor=c["text"], selectbackground=c["selection"],
+                            selectforeground=c["text"], background=behind)
+            style.map(full, foreground=[("disabled", c["muted"])])
+
+        style.configure("Chevron.TLabel", background=c["surface"], padding=0)
+
+        style.element_create(
+            "Card.surface", "image",
+            self._image(c["surface"], c["border"], c["background"], radius=12),
+            ("focus", self._image(c["surface"], c["focus"], c["background"],
+                                  radius=12, width=ring)),
+            border=px(12) + 1, padding=0, sticky="nswe",
+        )
+        style.layout("Card.TFrame", [("Card.surface", {"sticky": "nswe"})])
+        style.configure("Card.TFrame", background=c["background"])
+
+        style.configure("Surface.TFrame", background=c["surface"])
+        labels = {
+            "Title": (self.title, c["text"], c["background"]),
+            "Muted": (self.small, c["muted"], c["background"]),
+            "Tone": (self.body, c["text"], c["background"]),
+            "Heading": (self.heading, c["text"], c["surface"]),
+            "Field": (self.bold, c["text"], c["surface"]),
+            "Body": (self.body, c["text"], c["surface"]),
+            "Hint": (self.small, c["muted"], c["surface"]),
+            "Error": (self.small, c["danger"], c["surface"]),
+            "Warning": (self.small, c["warning"], c["surface"]),
+            "Placeholder": (self.body, c["muted"], c["surface"]),
+            "Empty": (self.body, c["muted"], c["surface"]),
+        }
+        for name, (font, foreground, background) in labels.items():
+            style.configure(f"{name}.TLabel", font=font, foreground=foreground,
+                            background=background)
+
+        style.layout("Hosts.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.configure("Hosts.Treeview", background=c["surface"],
+                        fieldbackground=c["surface"], foreground=c["text"],
+                        borderwidth=0, rowheight=px(40), font=self.body)
+        style.map("Hosts.Treeview", background=[("selected", c["selection"])],
+                  foreground=[("selected", c["text"])])
+        style.configure("Hosts.Treeview.Cell", padding=(px(10), 0))
+        style.configure("Hosts.Treeview.Item", padding=(px(2), 0))
+        style.configure(
+            "Hosts.Treeview.Heading", font=(self.small[0], self.small[1], "bold"),
+            foreground=c["muted"], background=c["surface"], relief="flat", borderwidth=1,
+            bordercolor=c["surface"], lightcolor=c["surface"], darkcolor=c["border"],
+            padding=(px(10), px(10)),
+        )
+        style.map("Hosts.Treeview.Heading", background=[("active", c["surface"])])
+
+        style.layout("Slim.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {
+            "sticky": "ns", "children": [
+                ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+        thumb = c["control"]
+        style.configure(
+            "Slim.Vertical.TScrollbar", troughcolor=c["surface"], background=thumb,
+            bordercolor=c["surface"], lightcolor=thumb, darkcolor=thumb,
+            gripcount=0, width=px(10), arrowsize=px(10),
+        )
+        style.map("Slim.Vertical.TScrollbar", background=[("active", c["text"])])
