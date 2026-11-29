@@ -6,7 +6,8 @@ VERSION = __version__
 NAME = "Hosts Manager"
 SUMMARY = (
     "Edit and block hosts file entries, switch profiles such as dev and prod, check where a "
-    "domain points, test connections to servers and flush the DNS cache."
+    "domain points, test connections to servers, see which program holds a port and stop it, "
+    "and flush the DNS cache."
 )
 AUTHOR = "Md Rasel Khan"
 EMAIL = "mdraselkhanparla@gmail.com"

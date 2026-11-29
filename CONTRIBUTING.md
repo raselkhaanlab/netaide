@@ -17,7 +17,8 @@ what you expected and what happened. Remove private host names and addresses fir
 
 ## Guidelines
 
-- No runtime dependencies beyond the Python standard library.
+- The only runtime dependency beyond the Python standard library is `psutil`, used for the Ports
+  tab. Keep it that way, and stay compatible with version 5.9 for older Linux releases.
 - `privileged.py` runs as administrator. Keep it small and standard-library only.
 - New colours go into every palette in `theme.py`; the contrast tests must pass.
 - Every action must work from the keyboard.

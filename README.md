@@ -3,8 +3,9 @@
 # Hosts Manager
 
 A desktop app to manage your hosts file: edit and block entries, switch profiles such as dev and
-prod, check where a domain points, test connections to servers and flush the DNS cache.
-Linux, macOS and Windows. Written in Python with Tkinter, with no runtime dependencies.
+prod, check where a domain points, test connections to servers, find which program holds a port
+and stop it, and flush the DNS cache. Linux, macOS and Windows. Written in Python with Tkinter;
+[psutil](https://github.com/giampaolo/psutil) is its only library beyond the standard one.
 
 ![Main window, light theme](docs/images/main-light.png)
 
@@ -15,6 +16,8 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
 | Profiles | Profile editor |
 |----------|-------|
 | ![Profiles tab](docs/images/profiles.png) | ![Profile editor](docs/images/profile-editor.png) |
+
+![Ports tab](docs/images/ports.png)
 
 | Dark theme | Add entry |
 |------------|-----------|
@@ -35,6 +38,8 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
 - Test a connection: open port, TLS version, certificate expiry and issuer, HTTP status and
   redirect, with the time each step took
 - Profiles: keep sets such as dev, staging and prod and switch one into the hosts file
+- Ports: see which program listens on each TCP port, with its command and folder, and stop your
+  own processes when a port is "already in use"
 - Suggestions from the hosts you used before
 - DNS flush after every change, plus a manual button
 - Light, dark, high contrast and follow-the-system appearance
@@ -168,6 +173,7 @@ If Tkinter is missing:
 | Test the server | after resolving, pick a port and choose **Test connection** |
 | Test a server by IP alone | **Domain tools**, **By IP address**, then **Test connection** |
 | Try an address before mapping it | type the domain and the IP, **Test connection**, then **Add to hosts** |
+| Free a busy port | **Ports** tab, type the port number, select the row, **Stop process** |
 | Version and contact | **About**, at the top or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
@@ -186,10 +192,10 @@ On macOS use Cmd in place of Ctrl.
 | Ctrl+F | Search |
 | Ctrl+A | Select all text in a field |
 | Ctrl+L | Check a domain |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Hosts, Domain tools and Profiles tabs |
+| Ctrl+1 to Ctrl+4 | Hosts, Domain tools, Profiles and Ports tabs |
 | Enter | Edit the selected row |
 | Delete | Delete or unblock the selection |
-| Ctrl+R, F5 | Reload the file |
+| Ctrl+R, F5 | Reload the file or the port list |
 | Ctrl+Shift+F | Flush DNS |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | Text size |
 | Ctrl+Comma | Settings |
@@ -267,6 +273,19 @@ Switching to another profile or to **None** restores those lines exactly. `local
 in a profile. The active profile is read from the hosts file itself; changes made to the block by
 hand are reported, and damaged markers stop any switching until you fix them. Switch profiles off
 before uninstalling if you do not want the block to stay.
+
+## Ports
+
+The list shows TCP ports that programs are listening on. You can stop processes that you started.
+The app first asks the process to end and offers **Force stop** if it does not; on Windows it ends
+at once. It checks that the process number still belongs to the same program, and it never stops
+parts of the operating system or itself.
+
+Without administrator rights the details of other users' and system processes are hidden. Linux
+lists those ports as **Unknown**, macOS leaves them out (search the number to see whether it is
+taken), and Windows may show them without details. For a Docker port, stop the container rather
+than the process. A service manager may start a program again; the app tells you when the port is
+taken once more.
 
 ## Limitations
 

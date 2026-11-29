@@ -11,18 +11,22 @@ from tkinter import ttk
 from . import __version__ as VERSION
 from . import about, dialogs, dnsinfo, hosts_core, privileged, probe, resolver, system_ops
 from . import history as history_store
+from . import ports as port_tools
 from . import profiles as profile_store
 from . import settings as settings_store
 from . import theme as palette
 from .dropdown import SelectButton
 from .panels import AddressPanel, LookupPanel
+from .ports_panel import PortsPanel
 from .profile_panel import ProfileDialog, ProfilePanel
 
 STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
 FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
 SYSTEM_CHECK_MS = 3000
 ROW_LIMIT = 1000
-PAGES = (("Hosts", "hosts"), ("Domain tools", "domain"), ("Profiles", "profiles"))
+PAGES = (
+    ("Hosts", "hosts"), ("Domain tools", "domain"), ("Profiles", "profiles"), ("Ports", "ports"),
+)
 THEME_CHOICES = (("System", "system"), ("Light", "light"), ("Dark", "dark"),
                  ("High contrast", "contrast"))
 TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error": "danger"}
@@ -55,6 +59,13 @@ class App:
         self.address_port = tk.StringVar(root, "443")
         self.address_record = None
         self.page = tk.StringVar(root, "hosts")
+        self.port_source = port_tools.Ports()
+        self.port_settle = 1.0
+        self.port_query = tk.StringVar(root)
+        self.port_found = []
+        self.port_selected = None
+        self.port_error = ""
+        self.port_busy = False
         self.recent = recent or history_store.RecentNames()
         self.resolve = resolver.lookup
         self.dns_origin = dnsinfo.origin
@@ -173,7 +184,8 @@ class App:
         """
         resized = self.theme.zoom != self.settings.zoom
         selected = self._selected()
-        on_domain = self.page.get() == "domain"
+        page = self.page.get()
+        on_domain = page == "domain"
         focused_table = self.root.focus_get() is self.tree
         self.theme_choice.set(self.settings.theme)
         self._apply_theme()
@@ -182,6 +194,8 @@ class App:
             self._show(selected)
             if on_domain:
                 self._focus_tool()
+            elif page == "ports":
+                self.ports_panel.search.focus_set()
             else:
                 (self.tree if focused_table else self.search_field).focus_set()
         else:
@@ -202,6 +216,7 @@ class App:
         self.address.retheme(self.theme)
         self.profile_panel.retheme(self.theme)
         self.profile_panel.refresh()
+        self.ports_panel.retheme(self.theme)
 
     def _colour_rows(self):
         colors = self.theme.colors
@@ -268,6 +283,14 @@ class App:
                 page.pack(fill="both", expand=True)
             else:
                 page.pack_forget()
+        if self.page.get() == "ports":
+            self.ports_panel.refresh()
+
+    def reload_current(self):
+        if self.page.get() == "ports":
+            self.ports_panel.refresh()
+        else:
+            self.reload()
 
     def open_about(self):
         if self.about_dialog and self.about_dialog.window.winfo_exists():
@@ -293,7 +316,8 @@ class App:
             f"{modifier}-Key-3": lambda: self.page.set("profiles"),
             f"{modifier}-n": self.add_dialog,
             f"{modifier}-b": self.block_dialog,
-            f"{modifier}-r": self.reload,
+            f"{modifier}-Key-4": lambda: self.page.set("ports"),
+            f"{modifier}-r": self.reload_current,
             f"{modifier}-F": self.flush,
             f"{modifier}-comma": self.open_settings,
             f"{modifier}-l": self.open_lookup,
@@ -301,7 +325,7 @@ class App:
             f"{modifier}-plus": lambda: self.zoom(1),
             f"{modifier}-minus": lambda: self.zoom(-1),
             f"{modifier}-Key-0": lambda: self.set_appearance(zoom=settings_store.ZOOMS[0]),
-            "F5": self.reload,
+            "F5": self.reload_current,
             "F1": self.show_shortcuts,
         }
         for sequence, action in actions.items():
@@ -339,9 +363,10 @@ class App:
         rows = (
             (f"{key}N", "Add an entry"), (f"{key}B", "Block a host"),
             (f"{key}F", "Search"), (f"{key}L", "Check what a domain resolves to"),
-            (f"{key}1, {key}2, {key}3", "Switch tabs"),
+            (f"{key}1 to {key}4", "Switch tabs"),
             ("Enter", "Edit the selected row"),
-            ("Delete", "Delete or unblock the selection"), (f"{key}R or F5", "Reload the file"),
+            ("Delete", "Delete or unblock the selection"),
+            (f"{key}R or F5", "Reload the file or the port list"),
             (f"{key}Shift+F", "Flush DNS"), (f"{key}+  and  {key}\u2212", "Change text size"),
             (f"{key}0", "Reset text size"), (f"{key},", "Open settings"),
             (f"{key}A", "Select all text in a field"),
@@ -387,6 +412,7 @@ class App:
         self.modes[self.lookup_mode.get()].pack(fill="both", expand=True)
         self.profile_panel = ProfilePanel(self.theme, self.pages["profiles"], self)
         self.profile_panel.refresh()
+        self.ports_panel = PortsPanel(self.theme, self.pages["ports"], self)
         self.pages[self.page.get()].pack(fill="both", expand=True)
         # Swapped only once complete, with no redraw between, so the window never shows empty.
         if previous:

@@ -17,4 +17,7 @@ system hosts file. Its code is as trustworthy as the files it comes from:
 - Running from source leaves the code editable by any program running as you. Use it for
   development only.
 
+The Ports tab runs with your own rights. It stops only processes of your user and never asks for
+administrator rights.
+
 Only the latest release receives fixes.

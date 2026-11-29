@@ -51,6 +51,16 @@ class FrozenHelperTest(unittest.TestCase):
         window.assert_not_called()
 
 
+class DependencyTest(unittest.TestCase):
+    def test_linux_package_installs_the_one_library_the_app_needs(self):
+        control = load(PACKAGING / "build_deb.py").CONTROL
+        self.assertIn("python3-psutil (>= 5.9)", control)
+
+    def test_frozen_builds_ship_the_library_licence(self):
+        script = (PACKAGING / "build_frozen.py").read_text(encoding="utf-8")
+        self.assertIn('"--copy-metadata", "psutil"', script)
+
+
 class WindowIconTest(unittest.TestCase):
     def test_source_run_sets_the_bundled_icon(self):
         root = mock.Mock()

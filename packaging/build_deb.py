@@ -21,23 +21,24 @@ Version: {VERSION}
 Section: admin
 Priority: optional
 Architecture: all
-Depends: python3 (>= 3.10), python3-tk, pkexec | policykit-1
+Depends: python3 (>= 3.10), python3-tk, python3-psutil (>= 5.9), pkexec | policykit-1
 Maintainer: Md Rasel Khan <mdraselkhanparla@gmail.com>
-Description: Manage the hosts file and test connections
+Description: Manage the hosts file, test connections and free busy ports
  Add, edit, block and search hosts, switch profiles of entries, check where
- a domain points, test server connections and flush the DNS cache.
+ a domain points, test server connections, flush the DNS cache, and see which
+ program holds a port and stop it.
 """
 
 DESKTOP = """[Desktop Entry]
 Type=Application
 Name=Hosts Manager
 GenericName=Hosts File Editor
-Comment=Edit the hosts file, switch profiles, check domains and test connections
+Comment=Edit the hosts file, test connections and see which program uses a port
 Exec=hosts-manager
 Icon=hosts-manager
 Terminal=false
 Categories=System;
-Keywords=hosts;dns;flush;block;ip;domain;network;profile;port;ssl;certificate;
+Keywords=hosts;dns;flush;block;ip;domain;network;profile;port;ssl;certificate;process;kill;
 StartupWMClass=Hostsmanager
 Actions=uninstall;
 

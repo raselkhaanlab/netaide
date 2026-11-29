@@ -28,6 +28,8 @@ def run(*command):
 
 def freeze(name, icon, *extra):
     scratch = WORK / "pyinstaller"
+    # The metadata carries the licence that must accompany the bundled library.
+    extra += ("--copy-metadata", "psutil")
     for image in sorted((SOURCES / "hosts_manager").glob("*.png")):
         extra += ("--add-data", f"{image}{os.pathsep}hosts_manager")
     run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",

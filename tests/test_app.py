@@ -6,7 +6,7 @@ import unittest
 from tkinter import ttk
 from unittest import mock
 
-from hosts_manager import about, app, dnsinfo, probe, profiles, resolver, system_ops
+from hosts_manager import about, app, dnsinfo, ports, probe, profiles, resolver, system_ops
 
 
 def descendants(widget):
@@ -57,6 +57,45 @@ class FakeMessages:
         self.shown.append(text)
 
     showwarning = showerror
+
+
+class FakePorts:
+    def __init__(self):
+        self.found = [
+            ports.Listener(3000, "127.0.0.1", 41, "node", "me", "node server.js", "/srv/web",
+                           1.0, True),
+            ports.Listener(3001, "127.0.0.1", 41, "node", "me", "node server.js", "/srv/web",
+                           1.0, True),
+            ports.Listener(5432, "127.0.0.1", None),
+            ports.Listener(8080, "0.0.0.0, ::", 77, "java", "me", "java -jar api.jar",
+                           "/srv/api", 2.0, True),
+        ]
+        self.busy_ports = set()
+        self.stops, self.results, self.error, self.respawn = [], [], None, False
+        self.list_error = None
+
+    def listeners(self):
+        if self.list_error:
+            raise self.list_error
+        return list(self.found)
+
+    def in_use(self, port):
+        return port in self.busy_ports
+
+    def refusal(self, listener):
+        return "" if listener.mine else "Administrator rights are needed."
+
+    def warning(self, listener):
+        return "Stop the container instead." if listener.name == "docker" else ""
+
+    def stop(self, listener, force=False):
+        self.stops.append((listener.pid, force))
+        if self.error:
+            raise self.error
+        result = self.results.pop(0) if self.results else ports.STOPPED
+        if result == ports.STOPPED and not self.respawn:
+            self.found = [f for f in self.found if f.pid != listener.pid]
+        return result
 
 
 class AppTest(unittest.TestCase):
@@ -1763,6 +1802,173 @@ class AppTest(unittest.TestCase):
         self.assertNotIn("\t\t", dialog.get_text())
         dialog.close()
 
+    def open_ports(self):
+        self.ports = FakePorts()
+        self.app.port_source = self.ports
+        self.app.port_settle = 0
+        self.app.page.set("ports")
+        self.wait_ports()
+        return self.app.ports_panel
+
+    def wait_ports(self):
+        deadline = time.time() + 5
+        self.root.update()
+        while self.app.port_busy and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertFalse(self.app.port_busy)
+
+    def port_rows(self, panel):
+        return [
+            (str(panel.tree.set(i, "port")), str(panel.tree.set(i, "process")))
+            for i in panel.tree.get_children()]
+
+    def pick_port(self, panel, port):
+        item = next(i for i in panel.tree.get_children()
+                    if str(panel.tree.set(i, "port")) == str(port))
+        panel.tree.selection_set(item)
+        self.root.update()
+
+    def test_opening_the_ports_tab_lists_listeners(self):
+        panel = self.open_ports()
+        self.assertEqual(self.shown_pages(), ["ports"])
+        self.assertEqual(
+            self.port_rows(panel),
+            [("3000", "node"), ("3001", "node"), ("5432", "Unknown"), ("8080", "java")])
+        self.assertEqual(panel.tree.set(panel.tree.get_children()[0], "user"), "You")
+        self.assertTrue(panel.stop_button.instate(["disabled"]))
+
+    def test_search_ports_by_number_name_or_command(self):
+        panel = self.open_ports()
+        for query, expected in (("80", ["8080"]), ("NODE", ["3000", "3001"]),
+                                ("api.jar", ["8080"]), ("41", ["3000", "3001"]), ("", None)):
+            self.app.port_query.set(query)
+            self.root.update()
+            found = [port for port, _name in self.port_rows(panel)]
+            self.assertEqual(found, expected or ["3000", "3001", "5432", "8080"], query)
+
+    def test_says_whether_a_searched_port_is_free(self):
+        panel = self.open_ports()
+        self.app.port_query.set("9000")
+        self.root.update()
+        self.assertIn("Nothing is listening on port 9000", panel.note.get())
+        self.ports.busy_ports.add(9001)
+        self.app.port_query.set("9001")
+        self.root.update()
+        self.assertIn("in use", panel.note.get())
+        self.assertIn("administrator", panel.note.get())
+        self.app.port_query.set("8080")
+        self.root.update()
+        self.assertEqual(panel.note.get(), "")
+
+    def test_selection_shows_command_folder_and_reasons(self):
+        panel = self.open_ports()
+        self.pick_port(panel, 8080)
+        self.assertEqual(panel.command.get(), "java -jar api.jar")
+        self.assertEqual(panel.folder.get(), "/srv/api")
+        self.assertFalse(panel.stop_button.instate(["disabled"]))
+        self.pick_port(panel, 5432)
+        self.assertTrue(panel.stop_button.instate(["disabled"]))
+        self.assertIn("Administrator", panel.advice.get())
+
+    def test_stop_confirms_with_every_port_of_the_process(self):
+        panel = self.open_ports()
+        self.pick_port(panel, 3000)
+        self.messages.answer = False
+        panel.stop_button.invoke()
+        self.assertEqual(self.ports.stops, [])
+        for expected in ("node", "41", "3000, 3001", "node server.js"):
+            self.assertIn(expected, self.messages.shown[-1])
+        self.messages.answer = True
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertEqual(self.ports.stops, [(41, False)])
+        self.assertEqual([p for p, _n in self.port_rows(panel)], ["5432", "8080"])
+        self.assertIn("Stopped node", self.app.status.get())
+        self.assertIn("free", self.app.status.get())
+
+    def test_offers_force_stop_when_the_process_stays(self):
+        panel = self.open_ports()
+        self.ports.results = [ports.RUNNING, ports.STOPPED]
+        self.pick_port(panel, 8080)
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertIn("Force stop", self.messages.shown[-1])
+        self.assertEqual(self.ports.stops, [(77, False), (77, True)])
+
+    def test_declined_force_stop_reports_it_is_still_running(self):
+        panel = self.open_ports()
+        self.ports.results = [ports.RUNNING]
+        answers = iter([True, False])
+        self.messages.askyesno = lambda *args, **kwargs: next(answers)
+        self.pick_port(panel, 8080)
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertEqual(self.ports.stops, [(77, False)])
+        self.assertIn("still running", self.app.status.get())
+
+    def test_reports_a_port_that_is_taken_again(self):
+        panel = self.open_ports()
+        self.ports.respawn = True
+        self.pick_port(panel, 8080)
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertIn("8080 is still in use by java", self.app.status.get())
+
+    def test_stop_errors_are_shown(self):
+        panel = self.open_ports()
+        self.ports.error = ports.StopError("PID 77 now belongs to another process.")
+        self.pick_port(panel, 8080)
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertIn("another process", self.messages.shown[-1])
+
+    def test_listing_failure_is_explained_and_refresh_recovers(self):
+        panel = self.open_ports()
+        self.ports.list_error = OSError("no access")
+        panel.refresh_button.invoke()
+        self.wait_ports()
+        self.assertIn("no access", panel.note.get())
+        self.ports.list_error = None
+        panel.refresh_button.invoke()
+        self.wait_ports()
+        self.assertEqual(panel.note.get(), "")
+
+    def test_reload_key_and_delete_key_act_on_the_ports_tab(self):
+        panel = self.open_ports()
+        self.ports.found = self.ports.found[:1]
+        self.app.reload_current()
+        self.wait_ports()
+        self.assertEqual(len(self.port_rows(panel)), 1)
+        self.pick_port(panel, 3000)
+        panel.tree.event_generate("<<StopProcess>>")
+        self.wait_ports()
+        self.assertEqual(self.ports.stops, [(41, False)])
+
+    def test_ports_survive_new_theme_and_text_size(self):
+        self.open_ports()
+        self.app.port_query.set("80")
+        self.pick_port(self.app.ports_panel, 8080)
+        self.app.set_appearance(theme="dark")
+        self.app.set_appearance(zoom=115)
+        self.wait_ports()
+        panel = self.app.ports_panel
+        self.assertEqual(self.shown_pages(), ["ports"])
+        self.assertEqual([p for p, _n in self.port_rows(panel)], ["8080"])
+        self.assertEqual(panel.command.get(), "java -jar api.jar")
+
+    def test_ports_page_fits_the_smallest_window(self):
+        self.root.deiconify()
+        panel = self.open_ports()
+        self.pick_port(panel, 8080)
+        self.root.geometry("{}x{}".format(*self.root.minsize()))
+        self.root.update()
+        for widget in (panel.search, panel.refresh_button, panel.stop_button):
+            self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight())
+            bottom = widget.winfo_rooty() + widget.winfo_height()
+            self.assertLessEqual(bottom, self.root.winfo_rooty() + self.root.winfo_height())
+        self.assertGreater(panel.tree.winfo_height(), self.app.theme.px(80))
+
     def settle_window(self):
         end = time.time() + 0.6
         while time.time() < end:
@@ -1787,7 +1993,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.shown_pages(), ["hosts"])
         self.assertEqual(
             [tab.cget("text") for tab in self.app.tabs.values()],
-            ["Hosts", "Domain tools", "Profiles"])
+            ["Hosts", "Domain tools", "Profiles", "Ports"])
         self.app.tabs["domain"].invoke()
         self.assertEqual(self.shown_pages(), ["domain"])
         self.app.tabs["hosts"].invoke()

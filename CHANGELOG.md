@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ports tab: see which program holds each TCP port and stop your own processes
+- New dependency: `psutil`
 - Hosts profiles: save sets of entries and switch one in or out of the hosts file
 - Test a server by IP address alone, with its reverse DNS name and certificate names
 - Search the port list by service name; wider port field and list

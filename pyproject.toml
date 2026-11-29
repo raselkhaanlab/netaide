@@ -1,7 +1,7 @@
 [project]
 name = "hosts-manager"
 dynamic = ["version"]
-description = "Desktop app to edit the hosts file, switch host profiles, check domains and test connections"
+description = "Desktop app to manage the hosts file, test connections and free busy ports"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -18,7 +18,9 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: System :: Systems Administration",
 ]
-dependencies = []
+dependencies = [
+    "psutil>=5.9",
+]
 
 [project.gui-scripts]
 hosts-manager = "hosts_manager.app:main"
