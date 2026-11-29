@@ -1,0 +1,49 @@
+[project]
+name = "hosts-manager"
+dynamic = ["version"]
+description = "Desktop app to view, edit and block entries in the hosts file and flush DNS"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Md Rasel Khan", email = "mdraselkhanparla@gmail.com" }]
+keywords = ["hosts", "dns", "tkinter", "desktop", "ad-blocking"]
+classifiers = [
+    "Environment :: X11 Applications",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: MacOS X",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = []
+
+[project.gui-scripts]
+hosts-manager = "hosts_manager.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+build = ["pyinstaller>=6,<7"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/hosts_manager/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hosts_manager"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
