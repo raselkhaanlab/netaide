@@ -23,20 +23,21 @@ Priority: optional
 Architecture: all
 Depends: python3 (>= 3.10), python3-tk, pkexec | policykit-1
 Maintainer: Md Rasel Khan <mdraselkhanparla@gmail.com>
-Description: View and edit the hosts file
- Add, edit, block and unblock hosts, search them and flush the DNS cache.
+Description: Manage the hosts file and test connections
+ Add, edit, block and search hosts, switch profiles of entries, check where
+ a domain points, test server connections and flush the DNS cache.
 """
 
 DESKTOP = """[Desktop Entry]
 Type=Application
 Name=Hosts Manager
 GenericName=Hosts File Editor
-Comment=View and edit the hosts file, block hosts and flush DNS
+Comment=Edit the hosts file, switch profiles, check domains and test connections
 Exec=hosts-manager
 Icon=hosts-manager
 Terminal=false
 Categories=System;
-Keywords=hosts;dns;flush;block;ip;domain;network;
+Keywords=hosts;dns;flush;block;ip;domain;network;profile;port;ssl;certificate;
 StartupWMClass=Hostsmanager
 Actions=uninstall;
 

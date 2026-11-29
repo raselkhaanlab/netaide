@@ -1018,7 +1018,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == [system_ops.HELPER_FLAG]:
         sys.exit(privileged.main(argv[1:]))
-    parser = argparse.ArgumentParser(description="View and edit the hosts file.")
+    parser = argparse.ArgumentParser(description="Manage the hosts file and test connections.")
     parser.add_argument("--hosts-file", help="use another file instead of the system hosts file")
     parser.add_argument("--version", action="version", version=f"Hosts Manager {VERSION}")
     arguments = parser.parse_args(argv)

@@ -4,7 +4,10 @@ from . import __version__
 
 VERSION = __version__
 NAME = "Hosts Manager"
-SUMMARY = "View, edit and block hosts file entries, and flush the DNS cache."
+SUMMARY = (
+    "Edit and block hosts file entries, switch profiles such as dev and prod, check where a "
+    "domain points, test connections to servers and flush the DNS cache."
+)
 AUTHOR = "Md Rasel Khan"
 EMAIL = "mdraselkhanparla@gmail.com"
 GITHUB = "https://github.com/raselkhaanlab"

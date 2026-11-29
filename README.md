@@ -2,10 +2,19 @@
 
 # Hosts Manager
 
-A desktop app to view, edit and block entries in your hosts file, and to flush the DNS cache.
+A desktop app to manage your hosts file: edit and block entries, switch profiles such as dev and
+prod, check where a domain points, test connections to servers and flush the DNS cache.
 Linux, macOS and Windows. Written in Python with Tkinter, with no runtime dependencies.
 
 ![Main window, light theme](docs/images/main-light.png)
+
+| Check a domain and test the connection | Test a server by IP address |
+|----------|-------|
+| ![Domain tools, by domain](docs/images/domain.png) | ![Domain tools, by IP address](docs/images/ip.png) |
+
+| Profiles | Profile editor |
+|----------|-------|
+| ![Profiles tab](docs/images/profiles.png) | ![Profile editor](docs/images/profile-editor.png) |
 
 | Dark theme | Add entry |
 |------------|-----------|

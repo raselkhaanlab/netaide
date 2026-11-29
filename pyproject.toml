@@ -1,7 +1,7 @@
 [project]
 name = "hosts-manager"
 dynamic = ["version"]
-description = "Desktop app to view, edit and block entries in the hosts file and flush DNS"
+description = "Desktop app to edit the hosts file, switch host profiles, check domains and test connections"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
