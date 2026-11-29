@@ -43,6 +43,7 @@ packages = ["src/netaide"]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 faulthandler_timeout = 60
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 line-length = 100

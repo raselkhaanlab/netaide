@@ -108,14 +108,15 @@ class ApplyTest(unittest.TestCase):
             sorted(["hosts", "new", self.backup().name]))
 
     def test_failed_replace_keeps_the_old_file_and_leaves_no_temp(self):
-        real = os.replace
+        # Patched at the swap itself: Windows replaces files with another call than os.replace.
+        real = privileged._swap
 
-        def fail_for_hosts(source, target):
-            if str(target) == os.path.realpath(self.hosts):
+        def fail_for_hosts(temp, path):
+            if str(path) == os.path.realpath(self.hosts):
                 raise PermissionError("denied")
-            return real(source, target)
+            return real(temp, path)
 
-        with mock.patch.object(privileged.os, "replace", fail_for_hosts), \
+        with mock.patch.object(privileged, "_swap", fail_for_hosts), \
                 redirect_stderr(io.StringIO()):
             self.assertEqual(self.apply(), privileged.WRITE_FAILED)
         self.assertEqual(self.hosts.read_bytes(), b"old\n")

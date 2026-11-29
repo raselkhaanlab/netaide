@@ -296,6 +296,9 @@ class AppTest(unittest.TestCase):
                 dialog.close()
 
     def test_dropdown_text_is_as_large_as_the_rest_at_any_display_density(self):
+        # Windows keeps the scaling for windows made later, so it has to be put back.
+        original = self.root.tk.call("tk", "scaling")
+        self.addCleanup(self.root.tk.call, "tk", "scaling", original)
         for density in (96, 102, 110, 144):
             with self.subTest(density=density):
                 self.root.tk.call("tk", "scaling", density / 72)
