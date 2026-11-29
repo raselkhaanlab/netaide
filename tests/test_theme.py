@@ -61,6 +61,23 @@ class RoundedSpeedTest(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 0.4)
 
 
+class FocusOnFilledButtonTest(unittest.TestCase):
+    def setUp(self):
+        self.rows = theme.ringed_pixels(32, 10, "#ffd60a", "#000000", "#101010", 2, 2)
+
+    def test_ring_sits_inside_the_filled_button(self):
+        middle = 16
+        self.assertEqual(self.rows[middle][0], "#ffd60a")
+        self.assertEqual(self.rows[middle][2], "#000000")
+        self.assertEqual(self.rows[middle][3], "#000000")
+        self.assertEqual(self.rows[middle][4], "#ffd60a")
+        self.assertEqual(self.rows[middle][middle], "#ffd60a")
+        self.assertEqual(self.rows[0][0], "#101010")
+
+    def test_size_matches_the_plain_button(self):
+        self.assertEqual((len(self.rows), len(self.rows[0])), (32, 32))
+
+
 class ContrastTest(unittest.TestCase):
     def test_ratio_formula(self):
         self.assertAlmostEqual(theme.contrast("#000000", "#ffffff"), 21.0, places=1)

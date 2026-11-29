@@ -8,24 +8,24 @@ from tkinter import ttk
 
 PALETTES = {
     "light": {
-        "background": "#f6f5f2", "surface": "#ffffff",
-        "stripe": "#f9f8f6", "hover": "#e7e4de", "border": "#dcd8d0", "control": "#807a70",
-        "text": "#1c1917", "muted": "#54504a",
-        "accent": "#0f766e", "accent_hover": "#0c655e", "accent_pressed": "#0a544e",
-        "on_accent": "#ffffff", "soft": "#d5eee9", "soft_text": "#0b4a45",
-        "selection": "#cfebe5", "danger": "#a81c12", "danger_soft": "#fcebe9",
+        "background": "#f0fcf7", "surface": "#ffffff",
+        "stripe": "#f6fdfa", "hover": "#daf6eb", "border": "#c5eddd", "control": "#537a6c",
+        "text": "#08241a", "muted": "#325747",
+        "accent": "#007a5e", "accent_hover": "#006951", "accent_pressed": "#005844",
+        "on_accent": "#ffffff", "soft": "#c2f2df", "soft_text": "#004433",
+        "selection": "#b6efd9", "danger": "#a81c12", "danger_soft": "#fcebe9",
         "on_danger": "#ffffff", "warning": "#8a4b08", "success": "#166534",
-        "focus": "#b45309",
+        "focus": "#006951",
     },
     "dark": {
-        "background": "#141618", "surface": "#1f2327",
-        "stripe": "#24292e", "hover": "#30363c", "border": "#353b42", "control": "#7b848e",
-        "text": "#eeece8", "muted": "#bab6ae",
-        "accent": "#2dd4bf", "accent_hover": "#5eead4", "accent_pressed": "#14b8a6",
-        "on_accent": "#04211d", "soft": "#12433e", "soft_text": "#bdf5eb",
-        "selection": "#17463f", "danger": "#ff9d94", "danger_soft": "#43201d",
+        "background": "#1c1c1e", "surface": "#252528",
+        "stripe": "#2b2b2f", "hover": "#38383c", "border": "#3a3a3f", "control": "#85858c",
+        "text": "#f5f5f7", "muted": "#bcbcc2",
+        "accent": "#ffd60a", "accent_hover": "#ffe04d", "accent_pressed": "#e6c000",
+        "on_accent": "#1d1600", "soft": "#4a3b00", "soft_text": "#ffeea3",
+        "selection": "#4a3b00", "danger": "#ff9d94", "danger_soft": "#43201d",
         "on_danger": "#2a0503", "warning": "#fbbf24", "success": "#4ade80",
-        "focus": "#fbbf24",
+        "focus": "#ffd60a",
     },
     "contrast": {
         "background": "#000000", "surface": "#000000",
@@ -33,9 +33,9 @@ PALETTES = {
         "text": "#ffffff", "muted": "#e8e8e8",
         "accent": "#ffd60a", "accent_hover": "#ffe45c", "accent_pressed": "#e6c000",
         "on_accent": "#000000", "soft": "#3a3000", "soft_text": "#ffe45c",
-        "selection": "#003a8c", "danger": "#ffb3ab", "danger_soft": "#3a0000",
+        "selection": "#584700", "danger": "#ffb3ab", "danger_soft": "#3a0000",
         "on_danger": "#000000", "warning": "#ffd60a", "success": "#6dff9d",
-        "focus": "#00e5ff",
+        "focus": "#ffd60a",
     },
 }
 
@@ -119,6 +119,16 @@ def rounded_pixels(size, radius, fill, border, background, width=1):
     quarter = [[pixel(column, row) for column in range(half)] for row in range(half)]
     top = [tuple(line + line[: size - half][::-1]) for line in quarter]
     return tuple(top + top[: size - half][::-1])
+
+
+def ringed_pixels(size, radius, fill, ink, background, gap, ring):
+    """A filled rounded square with a ring drawn inside it, for focus on filled buttons."""
+    rows = [list(row) for row in rounded_pixels(size, radius, fill, fill, background)]
+    for inset, colour, behind in ((gap, ink, fill), (gap + ring, fill, ink)):
+        inner = rounded_pixels(size - 2 * inset, max(radius - inset, 1), colour, colour, behind)
+        for number, row in enumerate(inner):
+            rows[inset + number][inset:size - inset] = row
+    return rows
 
 
 def _distance(x, y, start, end):
@@ -211,8 +221,16 @@ class Theme:
     def _image(self, fill, border, background, radius=8, width=1):
         radius = self.px(radius)
         size = radius * 2 + self.px(8)
-        image = tk.PhotoImage(master=self.root, width=size, height=size)
-        rows = rounded_pixels(size, radius, fill, border, background, width)
+        return self._photo(rounded_pixels(size, radius, fill, border, background, width))
+
+    def _ringed_image(self, fill, ink, background, radius=8):
+        radius = self.px(radius)
+        size = radius * 2 + self.px(8)
+        return self._photo(ringed_pixels(
+            size, radius, fill, ink, background, self.px(2), self.px(2)))
+
+    def _photo(self, rows):
+        image = tk.PhotoImage(master=self.root, width=len(rows[0]), height=len(rows))
         image.put(" ".join("{" + " ".join(row) + "}" for row in rows))
         self.root._theme_images.append(image)
         return image
@@ -231,12 +249,18 @@ class Theme:
     def _button(self, name, behind, text, fill, border, hover, pressed):
         c, ring = self.colors, self.px(2)
         style = f"{name}.TButton"
+        # A ring in the focus colour would vanish on a button filled with that colour, so
+        # filled buttons show it inside, in their text colour.
+        if fill in (c["accent"], c["danger"]):
+            focused = self._ringed_image(fill, text, behind)
+        else:
+            focused = self._image(fill, c["focus"], behind, width=ring + 1)
         self._surface(
             style, "Button",
             self._image(fill, border, behind),
             ("disabled", self._image(behind, c["border"], behind)),
             ("pressed", self._image(pressed, border, behind)),
-            ("focus", self._image(fill, c["focus"], behind, width=ring + 1)),
+            ("focus", focused),
             ("active", self._image(hover, border, behind)),
         )
         self.style.configure(style, font=self.bold, foreground=text, background=behind,

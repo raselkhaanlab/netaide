@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New colours: emerald in light mode, yellow in dark and high contrast modes, with the focus
+  ring matching each
+
 - Large hosts files stay responsive; the table shows the first 1000 matching rows
 - The administrator helper writes only the system hosts file, never follows a symlink at the
   backup path, and replaces the file in one step
