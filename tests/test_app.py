@@ -1,3 +1,4 @@
+import sys
 import time
 import tkinter as tk
 import unittest
@@ -263,6 +264,7 @@ class AppTest(unittest.TestCase):
             self.assertIn(expected, inside)
         dialog.close()
 
+    @unittest.skipIf(sys.platform == "darwin", "Tk update() never returns here on macOS CI")
     def test_open_dropdown_survives_a_rebuild(self):
         self.app.family_select.open()
         self.app.set_appearance(theme="dark")
@@ -293,7 +295,10 @@ class AppTest(unittest.TestCase):
         with mock.patch.object(
                 tk.Toplevel, "wait_visibility", side_effect=AssertionError("can block")):
             dialog = self.app.add_dialog()
-        self.root.update()
+        deadline = time.time() + 5
+        while dialog.window.grab_current() is not dialog.window and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
         self.assertTrue(dialog.window.winfo_viewable())
         self.assertIs(dialog.window.grab_current(), dialog.window)
         dialog.close()

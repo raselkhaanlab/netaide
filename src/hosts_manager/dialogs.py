@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -32,6 +31,7 @@ class Dialog:
         ttk.Label(self.body, text=title, style="Heading.TLabel").pack(anchor="w")
         self.window.bind("<Escape>", lambda _event: self.close())
         self._previous_grab = None
+        self._retry = None
 
     def button_row(self):
         row = ttk.Frame(self.body, style="Surface.TFrame")
@@ -59,23 +59,22 @@ class Dialog:
             window.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         self._previous_grab = window.grab_current()
         window.deiconify()
-        self._await_window()
-        try:
-            window.grab_set()
-        except tk.TclError:
-            pass
+        self._grab()
         focus.focus_set()
 
-    def _await_window(self, limit=1.0):
-        # wait_visibility() can block forever on macOS when the event it waits for never arrives.
-        deadline = time.monotonic() + limit
-        self.window.update()
-        while not self.window.winfo_viewable() and time.monotonic() < deadline:
-            time.sleep(0.01)
-            self.window.update()
+    def _grab(self, attempts=40):
+        # Retried from a timer: waiting here, with wait_visibility() or update(), can hang on macOS.
+        self._retry = None
+        try:
+            self.window.grab_set()
+        except tk.TclError:
+            if attempts and self.window.winfo_exists():
+                self._retry = self.window.after(50, self._grab, attempts - 1)
 
     def close(self):
         previous = self._previous_grab
+        if self._retry:
+            self.window.after_cancel(self._retry)
         self.window.destroy()
         if previous is not None and previous.winfo_exists():
             previous.grab_set()

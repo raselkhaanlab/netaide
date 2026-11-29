@@ -144,6 +144,7 @@ class App:
             window = self.settings_dialog.window
             reopen = (window.winfo_x(), window.winfo_y()) if window.winfo_viewable() else ()
         self.settings_dialog = None
+        self.family_select.dropdown.hide()
         for child in self.root.winfo_children():
             child.destroy()
         self._apply_theme()
