@@ -82,11 +82,20 @@ class FakePorts:
     def in_use(self, port):
         return port in self.busy_ports
 
-    def refusal(self, listener):
-        return "" if listener.mine else "Administrator rights are needed."
+    def refusal(self, listener, admin=False):
+        if listener.pid is None:
+            return "Administrator rights are needed."
+        if self.remedy(listener):
+            return "Not from here."
+        return "" if admin or listener.mine else "Administrator rights are needed."
+
+    def remedy(self, listener, admin=False):
+        if listener.name == "docker-proxy":
+            return "Stop the container instead.", "docker ps --filter publish=3306"
+        return None
 
     def warning(self, listener):
-        return "Stop the container instead." if listener.name == "docker" else ""
+        return ""
 
     def stop(self, listener, force=False):
         self.stops.append((listener.pid, force))
@@ -96,6 +105,31 @@ class FakePorts:
         if result == ports.STOPPED and not self.respawn:
             self.found = [f for f in self.found if f.pid != listener.pid]
         return result
+
+
+class FakeAdmin:
+    def __init__(self):
+        self.found = [
+            ports.Listener(3306, "0.0.0.0", 90, "docker-proxy", "root", "docker-proxy", "", 3.0),
+            ports.Listener(5432, "127.0.0.1", 91, "postgres", "postgres", "postgres -D data",
+                           "/var/lib", 4.0),
+        ]
+        self.calls, self.results, self.error = [], [], None
+
+    def listeners(self):
+        self.calls.append("list")
+        if self.error:
+            raise self.error
+        return list(self.found)
+
+    def stop(self, listener, force=False, settle=0):
+        self.calls.append(("stop", listener.pid, force))
+        if self.error:
+            raise self.error
+        result = self.results.pop(0) if self.results else ports.STOPPED
+        if result == ports.STOPPED:
+            self.found = [f for f in self.found if f.pid != listener.pid]
+        return result, list(self.found)
 
 
 class AppTest(unittest.TestCase):
@@ -1963,11 +1997,91 @@ class AppTest(unittest.TestCase):
         self.pick_port(panel, 8080)
         self.root.geometry("{}x{}".format(*self.root.minsize()))
         self.root.update()
-        for widget in (panel.search, panel.refresh_button, panel.stop_button):
+        for widget in (panel.search, panel.refresh_button, panel.admin_button,
+                       panel.stop_button):
             self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight())
             bottom = widget.winfo_rooty() + widget.winfo_height()
             self.assertLessEqual(bottom, self.root.winfo_rooty() + self.root.winfo_height())
         self.assertGreater(panel.tree.winfo_height(), self.app.theme.px(80))
+
+    def show_all(self):
+        panel = self.open_ports()
+        self.admin = self.app.port_admin_source = FakeAdmin()
+        panel.admin_button.invoke()
+        self.wait_ports()
+        return panel
+
+    def test_show_all_reads_a_snapshot_with_administrator_rights(self):
+        panel = self.show_all()
+        self.assertEqual(self.port_rows(panel), [("3306", "docker-proxy"), ("5432", "postgres")])
+        self.assertIn("administrator", panel.note.get())
+        panel.refresh_button.invoke()
+        self.wait_ports()
+        self.assertEqual(len(self.port_rows(panel)), 4)
+        self.assertEqual(panel.note.get(), "")
+
+    def test_cancelled_prompt_keeps_the_list(self):
+        panel = self.open_ports()
+        self.app.port_admin_source = admin = FakeAdmin()
+        admin.error = system_ops.Cancelled("no")
+        panel.admin_button.invoke()
+        self.wait_ports()
+        self.assertEqual(len(self.port_rows(panel)), 4)
+        self.assertIn("cancelled", self.app.status.get())
+        self.assertEqual(self.messages.shown, [])
+
+    def test_stops_another_users_process_through_the_administrator(self):
+        panel = self.show_all()
+        self.pick_port(panel, 5432)
+        self.assertEqual(panel.stop_button.cget("text"), "Stop (admin)")
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertIn("password", self.messages.shown[-1])
+        self.assertEqual(self.admin.calls[-1], ("stop", 91, False))
+        self.assertEqual(self.ports.stops, [])
+        self.assertEqual([p for p, _n in self.port_rows(panel)], ["3306"])
+        self.assertIn("5432 is free", self.app.status.get())
+
+    def test_force_stop_through_the_administrator(self):
+        panel = self.show_all()
+        self.admin.results = [ports.RUNNING, ports.STOPPED]
+        self.pick_port(panel, 5432)
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertEqual(self.admin.calls[-2:], [("stop", 91, False), ("stop", 91, True)])
+
+    def test_administrator_refusal_is_shown(self):
+        panel = self.show_all()
+        self.admin.error = ports.StopError("PID 91 is no longer listening.")
+        self.pick_port(panel, 5432)
+        panel.stop_button.invoke()
+        self.wait_ports()
+        self.assertIn("no longer listening", self.messages.shown[-1])
+
+    def test_docker_shows_a_command_to_copy_instead_of_stop(self):
+        panel = self.show_all()
+        self.pick_port(panel, 3306)
+        self.assertTrue(panel.stop_button.instate(["disabled"]))
+        self.assertIn("docker ps --filter publish=3306", panel.advice.get())
+        self.assertEqual(panel.copy_button.winfo_manager(), "grid")
+        panel.copy_button.invoke()
+        self.assertEqual(self.root.clipboard_get(), "docker ps --filter publish=3306")
+        self.pick_port(panel, 5432)
+        self.assertEqual(panel.copy_button.winfo_manager(), "")
+
+    def test_unknown_owner_points_to_show_all(self):
+        panel = self.open_ports()
+        self.pick_port(panel, 5432)
+        self.assertEqual(panel.stop_button.cget("text"), "Stop process")
+        self.assertTrue(panel.stop_button.instate(["disabled"]))
+        self.assertIn("Show all (admin)", panel.advice.get())
+
+    def test_free_port_wording_when_longer_ports_match(self):
+        panel = self.open_ports()
+        self.app.port_query.set("300")
+        self.root.update()
+        self.assertEqual(
+            panel.note.get(), "Port 300 is free. The list shows ports containing 300.")
 
     def settle_window(self):
         end = time.time() + 0.6

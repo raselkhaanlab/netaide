@@ -99,8 +99,9 @@ class FakeApi:
         return self.sockets
 
 
-def source(api, platform="linux"):
-    return ports.Ports(api=api, platform=platform)
+def source(api, platform="linux", groups=None, keep=()):
+    return ports.Ports(
+        api=api, platform=platform, cgroup=lambda pid: (groups or {}).get(pid, ""), keep=keep)
 
 
 class ListTest(unittest.TestCase):
@@ -212,15 +213,119 @@ class StopTest(unittest.TestCase):
         with self.assertRaisesRegex(ports.StopError, "not allowed"):
             src.stop(listener)
 
-    def test_warns_about_helpers_that_should_be_stopped_elsewhere(self):
-        for name, platform, words in (
-            ("com.docker.backend", "darwin", "container"), ("docker-proxy", "linux", "container"),
-            ("ControlCenter", "darwin", "AirPlay"),
-        ):
-            src, listener = self.listener(FakeProcess(10, name), platform)
-            self.assertIn(words, src.warning(listener))
+    def test_warns_about_the_airplay_receiver(self):
+        src, listener = self.listener(FakeProcess(10, "ControlCenter"), "darwin")
+        self.assertIn("AirPlay", src.warning(listener))
         src, listener = self.listener(FakeProcess(10))
         self.assertEqual(src.warning(listener), "")
+
+
+class RemedyTest(unittest.TestCase):
+    def one(self, process, group="", platform="linux"):
+        api = FakeApi([process], [socket_of(3306, pid=process.pid)])
+        src = source(api, platform, {process.pid: group})
+        return src, src.listeners()[0]
+
+    def test_docker_and_services_are_stopped_with_their_own_command(self):
+        for process, group, command in (
+            (FakeProcess(10, "docker-proxy", "root"), "0::/system.slice/docker.service\n",
+             "docker ps --filter publish=3306"),
+            (FakeProcess(10, "com.docker.backend"), "", "docker ps --filter publish=3306"),
+            (FakeProcess(10, "mysqld", "999"),
+             "0::/system.slice/docker-0123456789abcdef0123.scope\n", "docker stop 0123456789ab"),
+            (FakeProcess(10, "mysqld", "mysql"), "0::/system.slice/mysql.service\n",
+             "sudo systemctl stop mysql.service"),
+            (FakeProcess(10, "postgres", "postgres"),
+             "0::/system.slice/system-postgresql.slice/postgresql@16-main.service\n",
+             "sudo systemctl stop postgresql@16-main.service"),
+        ):
+            with self.subTest(command=command):
+                src, listener = self.one(process, group)
+                self.assertEqual(src.remedy(listener)[1], command)
+                for admin in (False, True):
+                    self.assertTrue(src.refusal(listener, admin=admin))
+                    with self.assertRaises(ports.StopError):
+                        src.stop(listener, force=True, admin=admin)
+                self.assertEqual(process.signals, [])
+
+    def test_your_own_process_under_a_service_stays_stoppable(self):
+        src, listener = self.one(FakeProcess(10), "0::/system.slice/cron.service\n")
+        self.assertIsNone(src.remedy(listener))
+        self.assertEqual(src.refusal(listener), "")
+
+    def test_your_session_is_not_mistaken_for_a_service(self):
+        group = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope\n"
+        src, listener = self.one(FakeProcess(10, user="root"), group)
+        self.assertIsNone(src.remedy(listener))
+
+    def test_administrator_may_stop_another_users_process_but_not_the_system(self):
+        src, listener = self.one(FakeProcess(10, "java", "ci"))
+        self.assertIn("another user", src.refusal(listener))
+        self.assertEqual(src.refusal(listener, admin=True), "")
+        self.assertEqual(src.stop(listener, admin=True), ports.STOPPED)
+        for name, platform in (
+            ("systemd-resolve", "linux"), ("mDNSResponder", "darwin"), ("lsass.exe", "win32"),
+        ):
+            src, listener = self.one(FakeProcess(10, name, "root"), platform=platform)
+            self.assertIn("operating system", src.refusal(listener, admin=True))
+
+    def test_the_app_given_to_the_helper_is_protected(self):
+        app_process = FakeProcess(50, "python", parents=[FakeProcess(40)])
+        api = FakeApi([app_process, FakeProcess(40, "bash")],
+                      [socket_of(1, pid=50), socket_of(2, pid=40)])
+        src = source(api, keep=[50])
+        for listener in src.listeners():
+            self.assertIn("Hosts Manager", src.refusal(listener, admin=True))
+
+
+class AdminCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.process = FakeProcess(10, "java", "ci")
+        self.api = FakeApi([self.process], [socket_of(8080, pid=10)])
+        self.api.pid_exists = lambda pid: pid in self.api.table
+        self.source = source(self.api)
+
+    def test_lists_everything(self):
+        reply = ports.admin(["list"], self.source)
+        self.assertEqual(reply["listeners"][0]["name"], "java")
+
+    def test_stops_after_checking_again_and_lists_the_result(self):
+        reply = ports.admin(["stop", "10", "100.0", "0", "0"], self.source)
+        self.assertEqual(reply["result"], ports.STOPPED)
+        self.assertEqual(self.process.signals, ["terminate"])
+        self.assertIn("listeners", reply)
+
+    def test_forces_when_asked(self):
+        ports.admin(["stop", "10", "100.0", "1", "0"], self.source)
+        self.assertEqual(self.process.signals, ["kill"])
+
+    def test_refuses_a_reused_pid_a_silent_process_and_bad_input(self):
+        silent = FakeProcess(11, "cron", "root")
+        self.api.table[11] = silent
+        for arguments, words in (
+            (["stop", "10", "99.0", "1", "0"], "another process"),
+            (["stop", "11", "100.0", "1", "0"], "no longer listening"),
+            (["stop", "x", "100.0", "1", "0"], "not understood"),
+            (["stop", "10"], "not understood"),
+            (["remove", "10"], "not understood"),
+        ):
+            with self.subTest(arguments=arguments):
+                with self.assertRaisesRegex(ports.StopError, words):
+                    ports.admin(arguments, self.source)
+        self.assertEqual((self.process.signals, silent.signals), ([], []))
+
+    def test_a_root_service_is_refused_although_the_helper_runs_as_root(self):
+        daemon = FakeProcess(12, "mysqld", "root")
+        api = FakeApi([daemon], [socket_of(3306, pid=12)])
+        api.me = FakeProcess(999, "python", "root")
+        helper = source(api, groups={12: "0::/system.slice/mysql.service\n"})
+        with self.assertRaisesRegex(ports.StopError, "mysql.service"):
+            ports.admin(["stop", "12", "100.0", "1", "0"], helper)
+        self.assertEqual(daemon.signals, [])
+
+    def test_an_ended_process_counts_as_stopped(self):
+        reply = ports.admin(["stop", "77", "100.0", "0", "0"], self.source)
+        self.assertEqual(reply["result"], ports.STOPPED)
 
 
 class RealPortTest(unittest.TestCase):

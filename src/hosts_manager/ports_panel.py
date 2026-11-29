@@ -6,7 +6,7 @@ import threading
 import time
 from tkinter import StringVar, ttk
 
-from . import ports
+from . import ports, system_ops
 
 COLUMNS = (
     ("port", "Port", 70, False),
@@ -33,12 +33,16 @@ class PortsPanel:
         self.folder = StringVar(self.window)
         self.advice = StringVar(self.window)
         self._shown = {}
+        self._command = ""
         px = theme.px
 
         toolbar = ttk.Frame(parent)
         toolbar.pack(fill="x", pady=(px(10), 0))
         self.refresh_button = ttk.Button(
             toolbar, text="Refresh", style="Secondary.TButton", command=self.refresh)
+        self.admin_button = ttk.Button(
+            toolbar, text="Show all (admin)", style="Secondary.TButton", command=self.show_all)
+        self.admin_button.pack(side="right", padx=(px(8), 0))
         self.refresh_button.pack(side="right", padx=(px(8), 0))
         self.search = ttk.Entry(
             toolbar, textvariable=app.port_query, style="Search.TEntry", font=theme.body)
@@ -81,6 +85,10 @@ class PortsPanel:
             text, textvariable=self.advice, style="Muted.TLabel", wraplength=px(520),
             justify="left")
         self.advice_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
+        self.copy_button = ttk.Button(
+            text, text="Copy command", style="Link.TButton", command=self.copy)
+        self.copy_button.grid(row=3, column=0, columnspan=2, sticky="w")
+        self.copy_button.grid_remove()
 
     def _build_table(self, parent):
         px = self.theme.px
@@ -177,15 +185,21 @@ class PortsPanel:
 
     def _set_note(self, query):
         """Answer the question behind a port number: is that port free?"""
-        text = self.app.port_error
+        app = self.app
+        text = app.port_error
         port = int(query) if query.isdigit() and len(query) <= 5 else 0
-        listed = any(f.port == port for f in self.app.port_found)
-        if not text and 0 < port <= 65535 and not listed and not self.app.port_busy:
-            if self.app.port_source.in_use(port):
+        listed = any(f.port == port for f in app.port_found)
+        if not text and 0 < port <= 65535 and not listed and not app.port_busy:
+            if app.port_source.in_use(port):
                 text = (f"Port {port} is in use, but its process is not visible without "
-                        "administrator rights. Press Refresh if it just started.")
+                        "administrator rights. Choose Show all (admin).")
+            elif any(query in str(f.port) for f in app.port_found):
+                text = f"Port {port} is free. The list shows ports containing {port}."
             else:
                 text = f"Nothing is listening on port {port}. It is free to use."
+        if not text and app.port_admin:
+            text = ("Read with administrator rights, as it was at that moment. Refresh returns "
+                    "to the normal view.")
         self.note.set(text)
         if text:
             self.note_label.pack(anchor="w", pady=(self.theme.px(8), 0), before=self.card)
@@ -196,6 +210,15 @@ class PortsPanel:
         chosen = self.tree.selection()
         return self._shown.get(chosen[0]) if chosen else None
 
+    def _way_to_stop(self, listener):
+        """"user", "admin", or None when it cannot be stopped from here."""
+        source = self.app.port_source
+        if not source.refusal(listener):
+            return "user"
+        if not listener.mine and not source.refusal(listener, admin=True):
+            return "admin"
+        return None
+
     def _selected(self, remember=True):
         chosen = set(self.tree.selection())
         for index, item in enumerate(self.tree.get_children()):
@@ -204,18 +227,39 @@ class PortsPanel:
         listener = self._current()
         if listener and remember:
             self.app.port_selected = (listener.port, listener.pid)
-        advice = ""
-        refusal = ""
+        source = self.app.port_source
+        way, advice, self._command = None, "", ""
         if listener:
-            refusal = self.app.port_source.refusal(listener)
-            advice = refusal or self.app.port_source.warning(listener)
+            way = self._way_to_stop(listener)
+            other = source.remedy(listener)
+            if other:
+                self._command = other[1]
+                advice = f"{other[0]}\n{other[1]}"
+            elif way == "admin":
+                advice = "It belongs to another user or the system. Your password is asked."
+            elif way is None:
+                advice = source.refusal(listener)
+                if listener.pid is None:
+                    advice += " Choose Show all (admin)."
+            else:
+                advice = source.warning(listener)
         self.command.set(_short(listener.command) if listener and listener.command else "-")
         self.folder.set(_short(listener.folder) if listener and listener.folder else "-")
         self.advice.set(advice if listener else "Select a port to see which program holds it.")
+        if self._command:
+            self.copy_button.grid()
+        else:
+            self.copy_button.grid_remove()
         busy = self.app.port_busy
-        self.stop_button.state(
-            ["disabled" if busy or not listener or refusal else "!disabled"])
-        self.refresh_button.state(["disabled" if busy else "!disabled"])
+        self.stop_button.configure(text="Stop (admin)" if way == "admin" else "Stop process")
+        self.stop_button.state(["disabled" if busy or way is None else "!disabled"])
+        for button in (self.refresh_button, self.admin_button):
+            button.state(["disabled" if busy else "!disabled"])
+
+    def copy(self):
+        self.window.clipboard_clear()
+        self.window.clipboard_append(self._command)
+        self.app._set_status("Command copied.", "success")
 
     def _background(self, task, done):
         """Run task off the interface thread, then give done its result and error."""
@@ -252,14 +296,35 @@ class PortsPanel:
         app = self.app
         app.port_error = f"The ports could not be read: {error}" if error else ""
         if not error:
-            app.port_found = found
+            app.port_found, app.port_admin = found, False
         # The page may have been rebuilt while the list was read.
+        app.ports_panel.show()
+
+    def show_all(self):
+        if self.app.port_busy:
+            return
+        self.app._set_status("Waiting for administrator rights...", "busy")
+        self._background(self.app.port_admin_source.listeners, self._listed_all)
+
+    def _listed_all(self, found, error):
+        app = self.app
+        if isinstance(error, system_ops.Cancelled):
+            app._set_status("Administrator prompt cancelled.", "idle")
+        elif error:
+            app._set_status("The ports could not be read as administrator.", "error")
+            app.show_error("Ports not read", str(error))
+        else:
+            app.port_found, app.port_admin, app.port_error = found, True, ""
+            app._set_status("All ports read.", "success")
         app.ports_panel.show()
 
     def stop(self):
         listener = self._current()
         source = self.app.port_source
-        if self.app.port_busy or not listener or source.refusal(listener):
+        if self.app.port_busy or not listener:
+            return
+        way = self._way_to_stop(listener)
+        if way is None:
             return
         held = sorted({f.port for f in self.app.port_found if f.pid == listener.pid})
         parts = [
@@ -270,18 +335,24 @@ class PortsPanel:
             parts.append(_short(listener.command, 200))
         if source.warning(listener):
             parts.append(source.warning(listener))
+        if way == "admin":
+            parts.append(f"It belongs to {listener.user or 'another user'}. Your administrator "
+                         "password is asked.")
         if self.window.tk.call("tk", "windowingsystem") == "win32":
             parts.append("Windows ends it at once, without a chance to save.")
         if self.app.messages.askyesno(
             "Stop process", "\n\n".join(parts), parent=self.window, confirm="Stop",
             danger=True,
         ):
-            self._end(listener, held, force=False)
+            self._end(listener, held, way, force=False)
 
-    def _end(self, listener, held, force):
+    def _end(self, listener, held, way, force):
         source, settle = self.app.port_source, self.app.port_settle
+        administrator = self.app.port_admin_source
 
         def task():
+            if way == "admin":
+                return administrator.stop(listener, force=force, settle=settle)
             result = source.stop(listener, force=force)
             if result == ports.STOPPED:
                 # Long enough for a supervisor to start the program again.
@@ -289,16 +360,22 @@ class PortsPanel:
             return result, source.listeners()
 
         self.app._set_status(f"Stopping {listener.name}...", "busy")
-        self._background(task, lambda value, error: self._ended(listener, held, value, error))
+        self._background(
+            task, lambda value, error: self._ended(listener, held, way, value, error))
 
-    def _ended(self, listener, held, value, error):
+    def _ended(self, listener, held, way, value, error):
         app = self.app
+        if isinstance(error, system_ops.Cancelled):
+            app._set_status("Administrator prompt cancelled. Nothing was stopped.", "idle")
+            app.ports_panel.show()
+            return
         if error:
             app._set_status(f"{listener.name} was not stopped.", "error")
             app.show_error("Process not stopped", str(error))
             app.ports_panel.refresh()
             return
         result, app.port_found = value
+        app.port_admin = way == "admin"
         app.ports_panel.show()
         if result == ports.RUNNING:
             if app.messages.askyesno(
@@ -306,7 +383,7 @@ class PortsPanel:
                 f"{listener.name} did not stop. Force stop it? Unsaved work in it is lost.",
                 parent=app.root, confirm="Force stop", danger=True,
             ):
-                app.ports_panel._end(listener, held, force=True)
+                app.ports_panel._end(listener, held, way, force=True)
             else:
                 app._set_status(f"{listener.name} is still running.", "idle")
             return

@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Ports tab: see which program holds each TCP port and stop your own processes
+- Ports tab: read every owner and stop other users' processes with administrator rights; show the
+  command for Docker containers and system services
 - New dependency: `psutil`
 - Hosts profiles: save sets of entries and switch one in or out of the hosts file
 - Test a server by IP address alone, with its reverse DNS name and certificate names

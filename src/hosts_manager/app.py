@@ -9,7 +9,17 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import __version__ as VERSION
-from . import about, dialogs, dnsinfo, hosts_core, privileged, probe, resolver, system_ops
+from . import (
+    about,
+    dialogs,
+    dnsinfo,
+    hosts_core,
+    ports_admin,
+    privileged,
+    probe,
+    resolver,
+    system_ops,
+)
 from . import history as history_store
 from . import ports as port_tools
 from . import profiles as profile_store
@@ -60,6 +70,8 @@ class App:
         self.address_record = None
         self.page = tk.StringVar(root, "hosts")
         self.port_source = port_tools.Ports()
+        self.port_admin_source = ports_admin.AdminPorts()
+        self.port_admin = False
         self.port_settle = 1.0
         self.port_query = tk.StringVar(root)
         self.port_found = []
@@ -1044,6 +1056,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == [system_ops.HELPER_FLAG]:
         sys.exit(privileged.main(argv[1:]))
+    if argv[:1] == [ports_admin.HELPER_FLAG]:
+        sys.exit(port_tools.main(argv[1:]))
     parser = argparse.ArgumentParser(description="Manage the hosts file and test connections.")
     parser.add_argument("--hosts-file", help="use another file instead of the system hosts file")
     parser.add_argument("--version", action="version", version=f"Hosts Manager {VERSION}")

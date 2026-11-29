@@ -58,7 +58,8 @@ need no separate Python on Windows or macOS.
 | Mac with Apple silicon | `HostsManager-<version>-arm64.pkg` |
 | Mac with an Intel processor | `HostsManager-<version>-x86_64.pkg` |
 
-The app asks for administrator permission only when it saves or flushes. Start it as a normal user.
+The app asks for administrator permission only when it saves, flushes, or when you ask for it on
+the Ports tab. Start it as a normal user.
 The installers are not code-signed, so Windows and macOS warn before the first install.
 
 ### Linux
@@ -174,6 +175,7 @@ If Tkinter is missing:
 | Test a server by IP alone | **Domain tools**, **By IP address**, then **Test connection** |
 | Try an address before mapping it | type the domain and the IP, **Test connection**, then **Add to hosts** |
 | Free a busy port | **Ports** tab, type the port number, select the row, **Stop process** |
+| See who holds an unknown port | **Ports** tab, **Show all (admin)** |
 | Version and contact | **About**, at the top or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
@@ -276,16 +278,22 @@ before uninstalling if you do not want the block to stay.
 
 ## Ports
 
-The list shows TCP ports that programs are listening on. You can stop processes that you started.
+The list shows TCP ports that programs are listening on. Processes you started can be stopped
+right away. **Show all (admin)** asks for your password once and reads the owner, command and folder
+of every listener, as they were at that moment; **Stop (admin)** asks again before it stops another
+user's process.
+
 The app first asks the process to end and offers **Force stop** if it does not; on Windows it ends
 at once. It checks that the process number still belongs to the same program, and it never stops
 parts of the operating system or itself.
 
 Without administrator rights the details of other users' and system processes are hidden. Linux
 lists those ports as **Unknown**, macOS leaves them out (search the number to see whether it is
-taken), and Windows may show them without details. For a Docker port, stop the container rather
-than the process. A service manager may start a program again; the app tells you when the port is
-taken once more.
+taken), and Windows may show them without details.
+
+Docker ports, containers and Linux system services are not ended as processes. The app shows the
+command to use instead, such as `docker stop` or `sudo systemctl stop`, with a button to copy it.
+A service manager may start a program again; the app tells you when the port is taken once more.
 
 ## Limitations
 
@@ -331,6 +339,9 @@ src/hosts_manager/
     panels.py         the Domain tools page
     profile_panel.py  the Profiles page and editor
     profiles.py       saved profiles and the block in the hosts file
+    ports_panel.py    the Ports page
+    ports.py          listening ports and stopping processes; also runs as administrator
+    ports_admin.py    asks that administrator helper
     dropdown.py       dropdown list and select button
     autocomplete.py   text field with suggestions
     theme.py          colours and widget styles

@@ -17,7 +17,11 @@ system hosts file. Its code is as trustworthy as the files it comes from:
 - Running from source leaves the code editable by any program running as you. Use it for
   development only.
 
-The Ports tab runs with your own rights. It stops only processes of your user and never asks for
-administrator rights.
+The Ports tab runs with your own rights until you choose **Show all (admin)** or **Stop (admin)**.
+A second helper then does one of two things: list the listening TCP ports, or stop one process that
+is listening. It looks the process up again itself and refuses parts of the operating system, Docker,
+system services, the app, and a process number that now belongs to another program. Command lines
+of other users, which can contain secrets, are shown on screen and never saved. On Windows the
+helper returns its answer over a connection on this computer.
 
 Only the latest release receives fixes.
