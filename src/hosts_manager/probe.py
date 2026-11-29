@@ -10,9 +10,21 @@ from dataclasses import dataclass
 
 from . import __version__, hosts_core
 
+# Listed in this order in the app: everyday services first.
 PORTS = (
-    (443, "HTTPS"), (80, "HTTP"), (8443, "HTTPS"), (8080, "HTTP"), (22, "SSH"), (21, "FTP"),
-    (25, "SMTP"), (3306, "MySQL"), (5432, "PostgreSQL"), (6379, "Redis"), (27017, "MongoDB"),
+    (443, "HTTPS"), (80, "HTTP"), (8080, "HTTP alternate"), (8443, "HTTPS alternate"),
+    (25, "SMTP"), (465, "SMTP over TLS"), (587, "SMTP submission"),
+    (9092, "Kafka"), (5432, "PostgreSQL"), (3306, "MySQL / MariaDB"), (27017, "MongoDB"),
+    (6379, "Redis"), (22, "SSH / SFTP"), (21, "FTP"), (3389, "Remote Desktop (RDP)"),
+    (993, "IMAP over TLS"), (995, "POP3 over TLS"), (143, "IMAP"), (110, "POP3"),
+    (2525, "SMTP alternate"), (53, "DNS"), (389, "LDAP"), (636, "LDAP over TLS"),
+    (1433, "SQL Server"), (1521, "Oracle"), (9042, "Cassandra"), (9200, "Elasticsearch"),
+    (11211, "Memcached"), (5672, "RabbitMQ"), (15672, "RabbitMQ management"),
+    (2181, "ZooKeeper"), (6443, "Kubernetes API"), (2375, "Docker"), (2376, "Docker over TLS"),
+    (3000, "Dev server / Grafana"), (4200, "Angular dev server"), (5173, "Vite dev server"),
+    (8000, "Dev server"), (8081, "HTTP alternate"), (9000, "SonarQube / PHP-FPM"),
+    (9090, "Prometheus"), (445, "SMB file sharing"), (2049, "NFS"), (990, "FTP over TLS"),
+    (5900, "VNC"), (23, "Telnet"),
 )
 RENEW_DAYS = 14
 

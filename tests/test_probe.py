@@ -48,6 +48,19 @@ class PortTest(unittest.TestCase):
     def test_accepts_numbers_in_range(self):
         self.assertEqual(probe.parse_port(" 8080 "), 8080)
 
+    def test_everyday_services_come_first_in_order(self):
+        self.assertEqual(
+            [number for number, _name in probe.PORTS[:18]],
+            [443, 80, 8080, 8443, 25, 465, 587, 9092, 5432, 3306, 27017, 6379, 22, 21, 3389,
+             993, 995, 143])
+
+    def test_every_listed_port_is_valid_named_and_listed_once(self):
+        numbers = [number for number, _name in probe.PORTS]
+        self.assertEqual(len(numbers), len(set(numbers)))
+        for number, name in probe.PORTS:
+            self.assertEqual(probe.parse_port(str(number)), number)
+            self.assertTrue(name)
+
     def test_rejects_everything_else(self):
         for text in ("", "0", "65536", "-1", "http", "4.5"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "1 and 65535"):
