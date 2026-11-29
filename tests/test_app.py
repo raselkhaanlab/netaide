@@ -1,0 +1,768 @@
+import time
+import tkinter as tk
+import unittest
+
+from hosts_manager import app, system_ops
+
+
+class FakeSystem:
+    path = "/fake/hosts"
+
+    def __init__(self, text):
+        self.content = text
+        self.error = None
+        self.flushes = 0
+
+    def read(self):
+        return self.content
+
+    def save(self, new_text, old_text):
+        if self.error and not isinstance(self.error, system_ops.FlushFailed):
+            raise self.error
+        self.content = new_text
+        if self.error:
+            raise self.error
+
+    def flush(self):
+        if self.error:
+            raise self.error
+        self.flushes += 1
+
+
+class FakeMessages:
+    def __init__(self):
+        self.shown = []
+        self.answer = True
+        self.choice = "keep"
+
+    def askyesno(self, title, text, **kwargs):
+        self.shown.append(text)
+        return self.answer
+
+    def choose(self, title, text, **kwargs):
+        self.shown.append(text)
+        return self.choice
+
+    def showerror(self, title, text, **kwargs):
+        self.shown.append(text)
+
+    showwarning = showerror
+
+
+class AppTest(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.system = FakeSystem("127.0.0.1 localhost\n10.0.0.5 api.test\n")
+        self.messages = FakeMessages()
+        self.app = app.App(self.root, self.system, self.messages)
+
+    def wait(self):
+        deadline = time.time() + 5
+        while self.app.busy and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertFalse(self.app.busy)
+
+    def load(self, text):
+        self.system.content = text
+        self.app.reload()
+
+    def submit(self, ipv4="", ipv6="", host="", originals=()):
+        saved = self.app.submit(ipv4, ipv6, host, originals)
+        self.wait()
+        return saved
+
+    def originals(self, index):
+        return self.app.document.related(self.app.document.entries()[index])
+
+    def select(self, host):
+        for item in self.app.tree.get_children():
+            if self.app.tree.set(item, "host") == host:
+                self.app.tree.selection_add(item)
+        self.app._selection_changed()
+
+    def log(self):
+        return [(r.action, r.ip, r.host) for r in self.app.history.suggest_hosts("")]
+
+    def test_lists_and_searches(self):
+        self.assertEqual(
+            self.app.rows(), [("127.0.0.1", "localhost"), ("10.0.0.5", "api.test")]
+        )
+        self.app.query.set("0.0.5")
+        self.assertEqual(self.app.rows(), [("10.0.0.5", "api.test")])
+        self.app.query.set("LOCAL")
+        self.assertEqual(self.app.rows(), [("127.0.0.1", "localhost")])
+
+    def test_type_and_status_columns(self):
+        self.load("1.1.1.1 a\n:: ads\n")
+        cells = [
+            (self.app.tree.set(i, "type"), self.app.tree.set(i, "status"))
+            for i in self.app.tree.get_children()
+        ]
+        self.assertEqual(
+            cells, [("IPv4", "\u2713  Active"), ("IPv6", "\u2298  Blocked")])
+
+    def test_filters(self):
+        self.load("1.1.1.1 a\n::2 b\n0.0.0.0 ads\n:: ads\n")
+        self.app.family_filter.set("6")
+        self.assertEqual(self.app.rows(), [("::2", "b"), ("::", "ads")])
+        self.app.status_filter.set("blocked")
+        self.assertEqual(self.app.rows(), [("::", "ads")])
+        self.assertEqual(self.app.summary.get(), "1 of 4 entries")
+        self.app.family_filter.set("all")
+        self.app.status_filter.set("active")
+        self.assertEqual(len(self.app.rows()), 2)
+
+    def test_filter_choices_show_counts(self):
+        self.load("1.1.1.1 a\n::2 b\n0.0.0.0 ads\n:: ads\n")
+        labels = {key: chip.cget("text") for key, chip in self.app.chips.items()}
+        self.assertEqual(
+            labels, {"all": "All  4", "blocked": "Blocked  2", "active": "Not blocked  2"})
+        self.app.family_select.open()
+        self.assertEqual(
+            self.app.family_select.dropdown.rows,
+            [("IPv4 and IPv6", "4"), ("IPv4 only", "2"), ("IPv6 only", "2")])
+
+    def test_family_dropdown_filters_and_shows_choice(self):
+        select = self.app.family_select
+        select.open()
+        self.assertEqual(select.dropdown.highlighted, 0)
+        select.move(1)
+        select.move(1)
+        self.assertEqual(select.accept(), "break")
+        self.assertFalse(select.dropdown.is_open())
+        self.assertEqual(self.app.family_filter.get(), "6")
+        self.assertIn("IPv6 only", select.button.cget("text"))
+        self.assertEqual(self.app.rows(), [])
+
+    def many(self, count=40):
+        self.app.history.record(
+            [("add", f"10.0.0.{i}", f"host{i}.example.test") for i in range(count)])
+
+    def geometry(self, dialog, field):
+        self.root.update()
+        panel, window = field.dropdown.panel, dialog.window
+        top = panel.winfo_rooty() - window.winfo_rooty()
+        return top, panel.winfo_height(), panel.winfo_width(), window.winfo_height()
+
+    def test_long_dropdown_floats_without_growing_the_window(self):
+        self.many()
+        dialog = self.app.add_dialog()
+        for field in (dialog.ipv4_field, dialog.host_field):
+            with self.subTest(field=field):
+                self.root.update()
+                before = dialog.window.winfo_width(), dialog.window.winfo_height()
+                field.open("")
+                top, height, width, window_height = self.geometry(dialog, field)
+                self.assertEqual(
+                    (dialog.window.winfo_width(), dialog.window.winfo_height()), before)
+                self.assertGreaterEqual(top, 0)
+                self.assertLessEqual(top + height, window_height)
+                self.assertEqual(width, field.entry.winfo_width())
+                self.assertLessEqual(
+                    height, field.dropdown.MAX_ROWS * field.dropdown.row_height + 12)
+                self.assertTrue(field.dropdown.scrollable())
+                field.close()
+        dialog.close()
+
+    def test_dropdown_opens_below_its_field_with_all_rows(self):
+        self.many()
+        for opener in (self.app.add_dialog, self.app.block_dialog):
+            dialog = opener()
+            field = dialog.host_field
+            field.open("")
+            top, height, _, _ = self.geometry(dialog, field)
+            entry_bottom = (field.entry.winfo_rooty() - dialog.window.winfo_rooty()
+                            + field.entry.winfo_height())
+            self.assertGreater(top, entry_bottom)
+            self.assertGreaterEqual(height, field.dropdown.MAX_ROWS * field.dropdown.row_height)
+            dialog.close()
+
+    def test_filter_dropdown_lines_up_with_its_button(self):
+        self.root.deiconify()
+        self.root.update()
+        select = self.app.family_select
+        select.open()
+        self.root.update()
+        panel, button = select.dropdown.panel, select.button
+        self.assertEqual(
+            panel.winfo_rootx() + panel.winfo_width(),
+            button.winfo_rootx() + button.winfo_width())
+
+    def test_short_list_is_only_as_tall_as_its_rows(self):
+        self.many(2)
+        dialog = self.app.add_dialog()
+        dialog.host_field.open("")
+        _, height, _, _ = self.geometry(dialog, dialog.host_field)
+        self.assertLess(height, 3 * dialog.host_field.dropdown.row_height)
+        self.assertFalse(dialog.host_field.dropdown.scrollable())
+        dialog.close()
+
+    def test_keyboard_scrolls_highlight_into_view(self):
+        self.many()
+        dialog = self.app.add_dialog()
+        field = dialog.host_field
+        field.open("")
+        self.root.update()
+        field.move(-1)
+        self.root.update()
+        self.assertEqual(field.dropdown.highlighted, 39)
+        self.assertGreater(field.dropdown.canvas.yview()[0], 0.5)
+        dialog.close()
+
+    def test_mouse_wheel_scrolls_the_list(self):
+        self.many()
+        dialog = self.app.add_dialog()
+        field = dialog.host_field
+        field.open("")
+        self.root.update()
+        field.dropdown.canvas.event_generate("<Button-5>", x=5, y=5)
+        self.root.update()
+        self.assertGreater(field.dropdown.canvas.yview()[0], 0)
+        dialog.close()
+
+    def test_clicking_elsewhere_closes_dropdown(self):
+        self.many(3)
+        dialog = self.app.add_dialog()
+        dialog.host_field.open("")
+        self.root.update()
+        dialog.body.event_generate("<Button-1>", x=2, y=2)
+        self.root.update()
+        self.assertFalse(dialog.host_field.is_open())
+        dialog.close()
+
+    def test_only_one_dropdown_is_open(self):
+        self.many(3)
+        dialog = self.app.add_dialog()
+        dialog.ipv4_field.open("")
+        dialog.host_field.toggle()
+        self.assertFalse(dialog.ipv4_field.is_open())
+        self.assertTrue(dialog.host_field.is_open())
+        dialog.close()
+
+    def test_appearance_controls_live_only_in_settings(self):
+        def texts(widget):
+            for child in widget.winfo_children():
+                if "text" in child.keys():
+                    yield str(child.cget("text"))
+                yield from texts(child)
+
+        main = " ".join(texts(self.root))
+        self.assertNotIn("High contrast", main)
+        self.assertNotIn("A+", main)
+        dialog = self.app.open_settings()
+        inside = " ".join(texts(dialog.window))
+        for expected in ("System", "Light", "Dark", "High contrast", "A+", "Text 100%",
+                         "Keyboard shortcuts"):
+            self.assertIn(expected, inside)
+        dialog.close()
+
+    def test_open_dropdown_survives_a_rebuild(self):
+        self.app.family_select.open()
+        self.app.set_appearance(theme="dark")
+        errors = []
+        self.root.report_callback_exception = lambda *details: errors.append(details)
+        self.root.update()
+        self.app.search_field.event_generate("<Button-1>", x=2, y=2)
+        self.root.update()
+        self.assertEqual(errors, [])
+        self.assertFalse(self.app.family_select.dropdown.is_open())
+
+    def test_settings_window_is_ninety_percent_of_the_main_window(self):
+        for zoom in (100, 130):
+            with self.subTest(zoom=zoom):
+                self.app.set_appearance(zoom=zoom) if zoom != 100 else None
+                dialog = self.app.open_settings()
+                self.root.update()
+                width, height = self.app.initial_size
+                self.assertEqual(
+                    (dialog.window.winfo_width(), dialog.window.winfo_height()),
+                    (round(width * 0.9), round(height * 0.9)))
+                dialog.close()
+
+    def test_settings_window_opens_once(self):
+        first = self.app.open_settings()
+        self.assertIs(self.app.open_settings(), first)
+        first.close()
+        self.assertIsNot(self.app.open_settings(), first)
+
+    def test_settings_stays_open_while_appearance_changes(self):
+        self.app.open_settings()
+        self.app.set_appearance(theme="dark")
+        self.app.zoom(1)
+        dialog = self.app.settings_dialog
+        self.assertTrue(dialog.window.winfo_exists())
+        self.assertEqual((self.app.theme.name, self.app.settings.zoom), ("dark", 115))
+        dialog.close()
+        self.app.set_appearance(theme="light")
+        self.assertIsNone(self.app.settings_dialog)
+
+    def test_system_change_applies_behind_open_settings(self):
+        self.with_system("light")
+        self.app.open_settings()
+        self.follow("dark")
+        self.assertEqual(self.app.theme.name, "dark")
+        self.assertTrue(self.app.settings_dialog.window.winfo_exists())
+
+    def test_system_change_waits_for_shortcuts_over_settings(self):
+        self.with_system("light")
+        self.app.open_settings()
+        shortcuts = self.app.show_shortcuts()
+        self.follow("dark")
+        self.assertEqual(self.app.theme.name, "light")
+        shortcuts.close()
+        self.follow("dark")
+        self.assertEqual(self.app.theme.name, "dark")
+
+    def test_theme_change_keeps_search_filter_selection_and_status(self):
+        self.app.query.set("api")
+        self.app.status_filter.set("active")
+        self.select("api.test")
+        self.app.flush()
+        self.wait()
+        self.app.set_appearance(theme="dark")
+        self.assertEqual(self.app.theme.name, "dark")
+        self.assertEqual(self.app.rows(), [("10.0.0.5", "api.test")])
+        self.assertEqual(len(self.app.tree.selection()), 1)
+        self.assertIn("flushed", self.app.status.get())
+        self.assertEqual(self.app.settings.theme, "dark")
+
+    def test_every_theme_and_zoom_can_be_revisited(self):
+        for name in ("dark", "contrast", "light", "dark"):
+            for zoom in (150, 100):
+                self.app.set_appearance(theme=name, zoom=zoom)
+                self.assertEqual(len(self.app.rows()), 2)
+        dialog = self.app.add_dialog()
+        dialog.close()
+
+    def settle(self):
+        deadline = time.time() + 5
+        while self.app.checking and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertFalse(self.app.checking)
+
+    def follow(self, mode):
+        self.settle()
+        self.system_mode = mode
+        self.app.check_system()
+        self.settle()
+
+    def with_system(self, mode):
+        self.system_mode = mode
+        self.app.detect = lambda: self.system_mode
+        self.app.set_appearance(theme="dark")
+        self.app.set_appearance(theme="system")
+
+    def test_system_is_the_default_and_matches_the_desktop(self):
+        for child in self.root.winfo_children():
+            child.destroy()
+        self.app = app.App(self.root, self.system, self.messages, detect=lambda: "dark")
+        self.assertEqual((self.app.settings.theme, self.app.theme.name), ("system", "dark"))
+        self.assertEqual(self.app.theme_choice.get(), "system")
+
+    def test_system_choice_stays_in_sync(self):
+        self.with_system("light")
+        self.assertEqual(self.app.theme.name, "light")
+        self.app.query.set("api")
+        self.follow("dark")
+        self.assertEqual(self.app.theme.name, "dark")
+        self.assertEqual(self.app.settings.theme, "system")
+        self.assertEqual(self.app.rows(), [("10.0.0.5", "api.test")])
+        self.follow("light")
+        self.assertEqual(self.app.theme.name, "light")
+
+    def test_own_choice_overrides_the_system(self):
+        self.with_system("light")
+        self.app.set_appearance(theme="contrast")
+        self.follow("dark")
+        self.assertEqual(self.app.theme.name, "contrast")
+        self.app.set_appearance(theme="system")
+        self.assertEqual(self.app.theme.name, "dark")
+
+    def test_zoom_keeps_following_the_system(self):
+        self.with_system("dark")
+        self.app.zoom(1)
+        self.assertEqual((self.app.settings.theme, self.app.theme.name), ("system", "dark"))
+
+    def test_failed_detection_keeps_the_current_look(self):
+        self.with_system("dark")
+        self.follow(None)
+        self.assertEqual(self.app.theme.name, "dark")
+
+    def test_system_change_waits_until_dialog_closes(self):
+        self.with_system("light")
+        dialog = self.app.add_dialog()
+        dialog.host.set("typed.test")
+        self.follow("dark")
+        self.assertTrue(dialog.window.winfo_exists())
+        self.assertEqual(self.app.theme.name, "light")
+        dialog.close()
+        self.follow("dark")
+        self.assertEqual(self.app.theme.name, "dark")
+
+    def test_text_zoom_steps_and_stops_at_limits(self):
+        start = self.app.theme.body[1]
+        for _ in range(10):
+            self.app.zoom(1)
+        self.assertEqual(self.app.settings.zoom, 150)
+        self.assertGreater(self.app.theme.body[1], start)
+        for _ in range(10):
+            self.app.zoom(-1)
+        self.assertEqual(self.app.settings.zoom, 100)
+
+    def test_keyboard_shortcuts_are_bound(self):
+        modifier = "Control"
+        for key in ("f", "n", "b", "comma", "minus", "equal", "Key-0"):
+            with self.subTest(key=key):
+                self.assertTrue(self.root.bind(f"<{modifier}-{key}>"))
+        self.assertTrue(self.root.bind("<F5>"))
+        self.assertTrue(self.root.bind("<F1>"))
+
+    def test_enter_on_dialog_cancel_does_not_save(self):
+        dialog = self.app.add_dialog()
+        dialog.ipv4.set("1.2.3.4")
+        dialog.host.set("a.test")
+        self.root.update()
+        dialog.cancel_button.focus_force()
+        self.root.update()
+        dialog.cancel_button.event_generate("<Return>")
+        self.root.update()
+        self.assertFalse(dialog.window.winfo_exists())
+        self.wait()
+        self.assertEqual(len(self.app.rows()), 2)
+
+    def test_tabbing_into_table_focuses_first_row(self):
+        self.app._table_focused(True)
+        self.assertEqual(self.app.tree.focus(), self.app.tree.get_children()[0])
+
+    def test_filtered_empty_state(self):
+        self.app.status_filter.set("blocked")
+        self.assertIn("filters", self.app.empty_message())
+
+    def test_add_both_families(self):
+        self.assertTrue(self.submit("1.2.3.4", "::7", "new.test"))
+        self.assertIn(("1.2.3.4", "new.test"), self.app.rows())
+        self.assertIn(("::7", "new.test"), self.app.rows())
+        self.assertEqual(len(self.log()), 2)
+
+    def test_invalid_input_is_reported_and_not_saved(self):
+        before = self.system.content
+        self.assertFalse(self.submit("", "", "new.test"))
+        self.assertEqual(self.system.content, before)
+        self.assertIn("IPv4 or an IPv6", self.messages.shown[-1])
+
+    def test_exact_duplicate_says_already_exists(self):
+        self.assertFalse(self.submit("10.0.0.5", "", "API.test"))
+        self.assertIn("already exists", self.messages.shown[-1])
+
+    def test_existing_host_override_declined(self):
+        self.messages.answer = False
+        self.assertFalse(self.submit("1.2.3.4", "", "api.test"))
+        self.assertIn("Override", self.messages.shown[-1])
+        self.assertIn("10.0.0.5", self.messages.shown[-1])
+        self.assertEqual(len(self.app.rows()), 2)
+
+    def test_existing_host_override_accepted(self):
+        self.assertTrue(self.submit("1.2.3.4", "", "api.test"))
+        self.assertEqual(
+            self.app.rows(), [("127.0.0.1", "localhost"), ("1.2.3.4", "api.test")])
+
+    def test_existing_ip_keep_both(self):
+        self.assertTrue(self.submit("10.0.0.5", "", "web.test"))
+        self.assertIn("api.test", self.messages.shown[-1])
+        self.assertEqual(len(self.app.rows()), 3)
+
+    def test_existing_ip_replace(self):
+        self.messages.choice = "replace"
+        self.assertTrue(self.submit("10.0.0.5", "", "web.test"))
+        self.assertEqual(
+            self.app.rows(), [("127.0.0.1", "localhost"), ("10.0.0.5", "web.test")])
+
+    def test_existing_ip_cancel(self):
+        self.messages.choice = None
+        self.assertFalse(self.submit("10.0.0.5", "", "web.test"))
+        self.assertEqual(len(self.app.rows()), 2)
+
+    def test_replacing_localhost_is_warned(self):
+        self.messages.choice = None
+        self.submit("127.0.0.1", "", "web.test")
+        self.assertIn("localhost can break", self.messages.shown[-1])
+
+    def test_no_ip_prompt_for_an_address_that_is_not_being_added(self):
+        self.load("1.1.1.1 a\n1.1.1.1 b\n")
+        self.assertTrue(self.submit("1.1.1.1", "::5", "a"))
+        self.assertEqual(self.messages.shown, [])
+        self.assertEqual(len(self.app.rows()), 3)
+
+    def test_edit_adds_second_family_without_prompt(self):
+        self.assertTrue(self.submit("10.0.0.5", "::5", "api.test", self.originals(1)))
+        self.assertIn(("::5", "api.test"), self.app.rows())
+        self.assertEqual(self.messages.shown, [])
+
+    def test_edit_to_existing_pair_says_already_exists(self):
+        self.load("1.1.1.1 a\n1.1.1.1 b\n")
+        self.assertFalse(self.submit("1.1.1.1", "", "b", self.originals(0)))
+        self.assertIn("already exists", self.messages.shown[-1])
+
+    def test_edit_to_existing_host_asks_to_override(self):
+        self.load("1.1.1.1 a\n2.2.2.2 b\n")
+        self.assertTrue(self.submit("1.1.1.1", "", "b", self.originals(0)))
+        self.assertIn("Override", self.messages.shown[-1])
+        self.assertEqual(self.app.rows(), [("1.1.1.1", "b")])
+
+    def test_edit_without_changes_does_not_save(self):
+        self.system.error = system_ops.SystemOpError("should not save")
+        self.assertTrue(self.submit("10.0.0.5", "", "api.test", self.originals(1)))
+        self.assertEqual(self.messages.shown, [])
+
+    def test_edit_form_prefills_both_families(self):
+        self.load("1.1.1.1 a\n::2 a\n")
+        self.select("a")
+        self.app.tree.selection_set(self.app.tree.get_children()[1])
+        dialog = self.app.edit_dialog()
+        self.assertEqual(
+            (dialog.ipv4.get(), dialog.ipv6.get(), dialog.host.get()), ("1.1.1.1", "::2", "a"))
+        dialog.close()
+
+    def test_block_form_locks_both_addresses(self):
+        dialog = self.app.block_dialog()
+        self.assertEqual((dialog.ipv4.get(), dialog.ipv6.get()), ("0.0.0.0", "::"))
+        self.assertTrue(dialog.ipv4_field.entry.instate(["disabled"]))
+        self.assertTrue(dialog.ipv6_field.entry.instate(["disabled"]))
+        dialog.host.set("ads.test")
+        dialog.save()
+        self.wait()
+        self.assertIn(("0.0.0.0", "ads.test"), self.app.rows())
+        self.assertIn(("::", "ads.test"), self.app.rows())
+        self.assertEqual({entry[0] for entry in self.log()}, {"block"})
+
+    def test_blocking_a_half_blocked_host_adds_the_missing_line(self):
+        self.load("0.0.0.0 ads.test\n")
+        self.assertTrue(self.submit("0.0.0.0", "::", "ads.test"))
+        self.assertEqual(self.messages.shown, [])
+        self.assertEqual(len(self.app.rows()), 2)
+
+    def test_blocking_a_blocked_host_says_so(self):
+        self.load("0.0.0.0 ads.test\n:: ads.test\n")
+        self.assertFalse(self.submit("0.0.0.0", "::", "ads.test"))
+        self.assertIn("already blocked", self.messages.shown[-1])
+
+    def test_blocking_a_mapped_host_overrides_it(self):
+        self.assertTrue(self.submit("0.0.0.0", "::", "api.test"))
+        self.assertIn("Override", self.messages.shown[-1])
+        self.assertNotIn(("10.0.0.5", "api.test"), self.app.rows())
+
+    def test_editing_blocked_entry_locks_and_renames_both(self):
+        self.load("0.0.0.0 ads.test\n:: ads.test\n")
+        self.select("ads.test")
+        self.app.tree.selection_set(self.app.tree.get_children()[0])
+        dialog = self.app.edit_dialog()
+        self.assertTrue(dialog.ipv6_field.entry.instate(["disabled"]))
+        dialog.host.set("ads2.test")
+        dialog.save()
+        self.wait()
+        self.assertEqual(self.app.rows(), [("0.0.0.0", "ads2.test"), ("::", "ads2.test")])
+        self.assertEqual(
+            sorted(entry[0] for entry in self.log()), ["block", "block", "unblock", "unblock"])
+
+    def test_unblocking_one_row_removes_both(self):
+        self.load("0.0.0.0 ads.test\n:: ads.test\n1.1.1.1 a\n")
+        self.app.tree.selection_set(self.app.tree.get_children()[0])
+        self.app._selection_changed()
+        self.assertEqual(self.app.buttons["Delete"].cget("text"), "Unblock")
+        self.app.delete_selected()
+        self.wait()
+        self.assertEqual(self.app.rows(), [("1.1.1.1", "a")])
+        self.assertIn("unblock 1 host", self.messages.shown[-1])
+        self.assertEqual({entry[0] for entry in self.log()}, {"unblock"})
+
+    def test_mixed_selection_is_delete_and_logs_only_unblock(self):
+        self.load("0.0.0.0 ads.test\n10.0.0.5 api.test\n")
+        self.select("ads.test")
+        self.select("api.test")
+        self.assertEqual(self.app.buttons["Delete"].cget("text"), "Delete")
+        self.app.delete_selected()
+        self.wait()
+        self.assertEqual(self.log(), [("unblock", "0.0.0.0", "ads.test")])
+
+    def test_delete_declined(self):
+        self.messages.answer = False
+        self.select("api.test")
+        self.app.delete_selected()
+        self.wait()
+        self.assertEqual(len(self.app.rows()), 2)
+
+    def test_add_and_edit_are_logged(self):
+        self.submit(" 1.2.3.4 ", "", " new.test ")
+        self.submit("10.0.0.6", "", "api.test", self.originals(1))
+        self.assertEqual(
+            self.log(),
+            [("edit", "10.0.0.6", "api.test"), ("add", "1.2.3.4", "new.test")],
+        )
+
+    def test_cancelled_save_changes_and_logs_nothing(self):
+        self.system.error = system_ops.Cancelled("Administrator prompt was cancelled.")
+        self.submit("1.2.3.4", "", "new.test")
+        self.assertEqual(len(self.app.rows()), 2)
+        self.assertIn("cancelled", self.app.status.get())
+        self.assertEqual(self.log(), [])
+
+    def test_flush_failure_after_save_still_shows_and_logs_entry(self):
+        self.system.error = system_ops.FlushFailed("The DNS cache could not be flushed.")
+        self.submit("1.2.3.4", "", "new.test")
+        self.assertEqual(len(self.app.rows()), 3)
+        self.assertIn("saved", self.messages.shown[-1])
+        self.assertEqual(len(self.log()), 1)
+
+    def test_history_write_failure_does_not_fail_the_save(self):
+        def broken(events):
+            raise OSError("disk full")
+
+        self.app.history.record = broken
+        self.submit("1.2.3.4", "", "new.test")
+        self.assertEqual(self.app.tone, "success")
+        self.assertIn("History", self.app.status.get())
+
+    def test_form_warns_while_typing(self):
+        dialog = self.app.add_dialog()
+        dialog.host.set("API.test")
+        self.assertIn("Host already exists", dialog.hint.get())
+        dialog.host.set("web.test")
+        self.assertEqual(dialog.hint.get(), "")
+        dialog.ipv4.set("10.0.0.5")
+        self.assertIn("IP already exists", dialog.hint.get())
+        dialog.close()
+
+    def test_edit_form_does_not_warn_about_itself(self):
+        self.select("api.test")
+        dialog = self.app.edit_dialog()
+        self.assertEqual(dialog.hint.get(), "")
+        dialog.close()
+
+    def test_suggestions_filter_and_fill_addresses(self):
+        self.app.history.record([
+            ("add", "10.9.9.9", "db.test"), ("add", "::9", "db.test"),
+            ("add", "10.8.8.8", "mail.test"),
+        ])
+        dialog = self.app.add_dialog()
+        dialog.host.set("db")
+        dialog.host_field.open()
+        self.assertEqual(dialog.host_field.values(), ["db.test"])
+        dialog.host_field.choose(0)
+        self.assertEqual(
+            (dialog.host.get(), dialog.ipv4.get(), dialog.ipv6.get()),
+            ("db.test", "10.9.9.9", "::9"))
+        self.assertFalse(dialog.host_field.is_open())
+        dialog.close()
+
+    def test_choosing_host_keeps_typed_address(self):
+        self.app.history.record([("add", "10.9.9.9", "db.test")])
+        dialog = self.app.add_dialog()
+        dialog.ipv4.set("5.5.5.5")
+        dialog.host_field.open()
+        dialog.host_field.choose(0)
+        self.assertEqual(dialog.ipv4.get(), "5.5.5.5")
+        dialog.close()
+
+    def test_address_dropdown_is_per_family_and_keyboard_selects(self):
+        self.app.history.record([
+            ("add", "10.9.9.9", "db.test"), ("add", "::9", "db.test"),
+            ("add", "10.8.8.8", "mail.test"),
+        ])
+        dialog = self.app.add_dialog()
+        dialog.ipv4_field.toggle()
+        self.assertEqual(dialog.ipv4_field.values(), ["10.8.8.8", "10.9.9.9"])
+        dialog.ipv4_field.move(1)
+        dialog.ipv4_field.move(1)
+        self.assertEqual(dialog.ipv4_field.accept(), "break")
+        self.assertEqual(dialog.ipv4.get(), "10.9.9.9")
+        self.assertIsNone(dialog.ipv4_field.accept())
+        dialog.close()
+
+    def test_block_form_suggests_hosts_without_changing_addresses(self):
+        self.app.history.record([("add", "10.9.9.9", "db.test")])
+        dialog = self.app.block_dialog()
+        dialog.host_field.open()
+        dialog.host_field.choose(0)
+        self.assertEqual((dialog.host.get(), dialog.ipv4.get()), ("db.test", "0.0.0.0"))
+        dialog.close()
+
+    def test_form_shows_error_inline_and_stays_open(self):
+        dialog = self.app.add_dialog()
+        dialog.ipv4.set("nope")
+        dialog.host.set("a.test")
+        dialog.save()
+        self.assertIn("not a valid", dialog.error.get())
+        self.assertTrue(dialog.window.winfo_exists())
+        self.assertEqual(self.messages.shown, [])
+
+    def test_form_closes_after_valid_save(self):
+        dialog = self.app.add_dialog()
+        dialog.ipv6.set("::4")
+        dialog.host.set("a.test")
+        dialog.save()
+        self.assertFalse(dialog.window.winfo_exists())
+        self.wait()
+        self.assertIn(("::4", "a.test"), self.app.rows())
+
+    def test_summary_counts_shown_entries(self):
+        self.assertEqual(self.app.summary.get(), "2 entries")
+        self.app.query.set("api")
+        self.assertEqual(self.app.summary.get(), "1 of 2 entries")
+
+    def test_empty_state_explains_no_match(self):
+        self.assertEqual(self.app.empty_message(), "")
+        self.app.query.set("zzz")
+        self.assertIn("zzz", self.app.empty_message())
+
+    def test_empty_state_for_file_without_entries(self):
+        self.system.content = "# nothing\n"
+        self.app.reload()
+        self.assertIn("No entries yet", self.app.empty_message())
+
+    def test_status_tone_follows_outcome(self):
+        self.app.flush()
+        self.assertEqual(self.app.tone, "busy")
+        self.wait()
+        self.assertEqual(self.app.tone, "success")
+        self.system.error = system_ops.SystemOpError("boom")
+        self.app.flush()
+        self.wait()
+        self.assertEqual(self.app.tone, "error")
+
+    def test_footer_credits_author(self):
+        self.assertEqual(
+            self.app.footer.cget("text"),
+            "Developed by Md Rasel Khan  \u00b7  mdraselkhanparla@gmail.com",
+        )
+
+    def test_mouse_click_selects_suggestion(self):
+        self.app.history.record([("add", "10.9.9.9", "db.test"), ("add", "10.8.8.8", "mail.test")])
+        dialog = self.app.add_dialog()
+        field = dialog.host_field
+        field.entry.focus_force()
+        self.root.update()
+        field.toggle()
+        self.root.update()
+        y = field.dropdown.row_center(1)
+        for event in ("<Button-1>", "<ButtonRelease-1>"):
+            field.dropdown.canvas.event_generate(event, x=10, y=y)
+            self.root.update()
+        self.assertEqual(dialog.host.get(), "db.test")
+        dialog.close()
+
+    def test_manual_flush(self):
+        self.app.flush()
+        self.wait()
+        self.assertEqual(self.system.flushes, 1)
+        self.assertIn("flushed", self.app.status.get())
+
+
+if __name__ == "__main__":
+    unittest.main()

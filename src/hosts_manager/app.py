@@ -1,0 +1,742 @@
+from __future__ import annotations
+
+import argparse
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+
+from . import __version__ as VERSION
+from . import dialogs, hosts_core, privileged, system_ops
+from . import history as history_store
+from . import settings as settings_store
+from . import theme as palette
+from .dropdown import SelectButton
+
+AUTHOR = "Md Rasel Khan"
+AUTHOR_EMAIL = "mdraselkhanparla@gmail.com"
+
+
+STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
+FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
+SYSTEM_CHECK_MS = 3000
+THEME_CHOICES = (("System", "system"), ("Light", "light"), ("Dark", "dark"),
+                 ("High contrast", "contrast"))
+TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error": "danger"}
+
+
+class App:
+    def __init__(self, root, system, messages=None, history=None, settings=None,
+                 detect=lambda: None):
+        self.root = root
+        self.system = system
+        self.history = history or history_store.History()
+        self.settings = settings or settings_store.Settings()
+        self.detect = detect
+        self.system_mode = detect() or "light"
+        self.checking = False
+        self.settings_dialog = None
+        self._timers = {}
+        self._own_messages = messages is None
+        self.messages = messages
+        self.busy = False
+        self.tone = "idle"
+        self.text = ""
+        self.document = hosts_core.HostsDocument("")
+        self._shown = {}
+        self.query = tk.StringVar(root)
+        self.status = tk.StringVar(root, "Ready")
+        self.summary = tk.StringVar(root)
+        self.selection_text = tk.StringVar(root)
+        self.family_filter = tk.StringVar(root, "all")
+        self.status_filter = tk.StringVar(root, "all")
+        self.theme_choice = tk.StringVar(root, self.settings.theme)
+        self._apply_theme()
+        self._build()
+        for variable in (self.query, self.family_filter, self.status_filter):
+            variable.trace_add("write", lambda *_: self._show())
+        self._bind_keys()
+        self.reload()
+        self.search_field.focus_set()
+        root.bind("<FocusIn>", lambda event: event.widget is root and self.check_system(), add="+")
+        root.bind("<Destroy>", self._stop_timers, add="+")
+        self._watch_system()
+
+    def _later(self, name, delay, action):
+        self._timers[name] = self.root.after(delay, action)
+
+    def _stop_timers(self, event):
+        if event.widget is not self.root:
+            return
+        for timer in self._timers.values():
+            self.root.after_cancel(timer)
+
+    def _watch_system(self):
+        self.check_system()
+        self._later("watch", SYSTEM_CHECK_MS, self._watch_system)
+
+    def check_system(self):
+        if self.checking or self.settings.theme != "system":
+            return
+        self.checking = True
+        found = []
+        # Detection starts a process on some systems, so it runs off the interface thread.
+        worker = threading.Thread(target=lambda: found.append(self.detect()), daemon=True)
+        worker.start()
+
+        def poll():
+            if worker.is_alive():
+                self._later("check", 50, poll)
+                return
+            self.checking = False
+            if found and found[0]:
+                self.system_mode = found[0]
+                self._follow_system()
+
+        self._later("check", 20, poll)
+
+    def _settings_open(self):
+        return bool(self.settings_dialog and self.settings_dialog.window.winfo_exists())
+
+    def _follow_system(self):
+        # Rebuilding closes dialogs. Settings is reopened; anything else makes the change wait.
+        owner = self.settings_dialog.window if self._settings_open() else self.root
+        blocking = [w for w in owner.winfo_children() if isinstance(w, tk.Toplevel)]
+        if owner is not self.root:
+            blocking += [
+                w for w in self.root.winfo_children()
+                if isinstance(w, tk.Toplevel) and w is not owner
+            ]
+        if self.settings.theme == "system" and not blocking:
+            if self.theme.name != self.system_mode:
+                self._rebuild()
+
+    def _resolved(self, choice):
+        return self.system_mode if choice == "system" else choice
+
+    def _apply_theme(self):
+        self.theme = palette.Theme(
+            self.root, self._resolved(self.settings.theme), self.settings.zoom)
+        if self._own_messages:
+            self.messages = dialogs.Messages(self.theme)
+
+    def set_appearance(self, theme=None, zoom=None):
+        theme = theme or self.settings.theme
+        zoom = zoom or self.settings.zoom
+        if theme == "system" and self.settings.theme != "system":
+            self.system_mode = self.detect() or self.system_mode
+        if (theme, zoom) == (self.settings.theme, self.settings.zoom):
+            return
+        failure = None
+        try:
+            self.settings.save(theme, zoom)
+        except OSError:
+            failure = "The appearance setting could not be saved."
+        self._rebuild(failure)
+
+    def _rebuild(self, failure=None):
+        selected = self._selected()
+        focused_table = self.root.focus_get() is self.tree
+        self.theme_choice.set(self.settings.theme)
+        reopen = None
+        if self._settings_open():
+            window = self.settings_dialog.window
+            reopen = (window.winfo_x(), window.winfo_y()) if window.winfo_viewable() else ()
+        self.settings_dialog = None
+        for child in self.root.winfo_children():
+            child.destroy()
+        self._apply_theme()
+        self._build()
+        self._show(selected)
+        (self.tree if focused_table else self.search_field).focus_set()
+        self._set_status(failure or self.status.get(), "error" if failure else self.tone)
+        if reopen is not None:
+            self.open_settings(reopen)
+
+    def open_settings(self, position=None):
+        if not self._settings_open():
+            self.settings_dialog = dialogs.SettingsDialog(
+                self.theme, self.root, self, THEME_CHOICES, position)
+        return self.settings_dialog
+
+    def zoom(self, step):
+        steps = settings_store.ZOOMS
+        index = steps.index(self.settings.zoom) + step
+        self.set_appearance(zoom=steps[max(0, min(index, len(steps) - 1))])
+
+    def _bind_keys(self):
+        root = self.root
+        modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        self.modifier = "\u2318" if modifier == "Command" else "Ctrl+"
+        actions = {
+            f"{modifier}-f": lambda: self.search_field.focus_set(),
+            f"{modifier}-n": self.add_dialog,
+            f"{modifier}-b": self.block_dialog,
+            f"{modifier}-r": self.reload,
+            f"{modifier}-F": self.flush,
+            f"{modifier}-comma": self.open_settings,
+            f"{modifier}-equal": lambda: self.zoom(1),
+            f"{modifier}-plus": lambda: self.zoom(1),
+            f"{modifier}-minus": lambda: self.zoom(-1),
+            f"{modifier}-Key-0": lambda: self.set_appearance(zoom=settings_store.ZOOMS[0]),
+            "F5": self.reload,
+            "F1": self.show_shortcuts,
+        }
+        for sequence, action in actions.items():
+            def run(_event, action=action):
+                action()
+                return "break"
+
+            root.bind(f"<{sequence}>", run)
+
+        def press(event):
+            event.widget.invoke()
+            # Without this the dialog's own Return binding would also run and save.
+            return "break"
+
+        for key in ("<Return>", "<KP_Enter>"):
+            root.bind_class("TButton", key, press)
+            root.bind_class("TRadiobutton", key, press)
+
+    def show_shortcuts(self):
+        key = self.modifier
+        rows = (
+            (f"{key}N", "Add an entry"), (f"{key}B", "Block a host"),
+            (f"{key}F", "Search"), ("Enter", "Edit the selected row"),
+            ("Delete", "Delete or unblock the selection"), (f"{key}R or F5", "Reload the file"),
+            (f"{key}Shift+F", "Flush DNS"), (f"{key}+  and  {key}\u2212", "Change text size"),
+            (f"{key}0", "Reset text size"), (f"{key},", "Open settings"),
+            ("Tab and Shift+Tab", "Move between controls"),
+            ("F1", "Show this list"),
+        )
+        parent = self.settings_dialog.window if self._settings_open() else self.root
+        return dialogs.ShortcutsDialog(self.theme, parent, rows)
+
+    def _fit_window(self):
+        root, px = self.root, self.theme.px
+        limit_w = root.winfo_screenwidth() - 80
+        limit_h = root.winfo_screenheight() - 120
+        root.minsize(min(px(760), limit_w), min(px(580), limit_h))
+        self.initial_size = min(px(940), limit_w), min(px(660), limit_h)
+        width = max(root.winfo_width(), self.initial_size[0])
+        height = max(root.winfo_height(), self.initial_size[1])
+        root.geometry(f"{min(width, limit_w)}x{min(height, limit_h)}")
+
+    def _build(self):
+        px = self.theme.px
+        self.root.title("Hosts Manager")
+        self.buttons = {}
+        self.chips = {}
+        self._fit_window()
+        self._build_footer()
+        body = ttk.Frame(self.root, padding=(px(24), px(20), px(24), px(12)))
+        body.pack(fill="both", expand=True)
+        self._build_heading(body)
+        self._build_search(body)
+        self._build_filters(body)
+        self._build_actions(body)
+        self._build_table(body)
+
+    def _button(self, parent, name, text, kind, command):
+        button = ttk.Button(parent, text=text, style=f"{kind}.TButton", command=command)
+        self.buttons[name] = button
+        return button
+
+    def _divider(self, parent, **pack):
+        tk.Frame(parent, height=1, width=1,
+                 background=self.theme.colors["border"]).pack(**pack)
+
+    def _build_heading(self, body):
+        px = self.theme.px
+        heading = ttk.Frame(body)
+        heading.pack(fill="x")
+        self._button(heading, "Add", "+  Add entry", "Primary", self.add_dialog).pack(
+            side="right")
+        self._button(heading, "Block", "\u2298  Block host", "Danger", self.block_dialog).pack(
+            side="right", padx=(0, px(8)))
+        self._button(heading, "Settings", "Settings", "Secondary", self.open_settings).pack(
+            side="right", padx=(0, px(8)))
+        titles = ttk.Frame(heading)
+        titles.pack(side="left")
+        ttk.Label(titles, text="Hosts Manager", style="Title.TLabel").pack(anchor="w")
+        path = self.system.path
+        if len(path) > 40:
+            path = "\u2026" + path[-39:]
+        ttk.Label(titles, text=path, style="Muted.TLabel").pack(anchor="w")
+
+    def _build_search(self, body):
+        px = self.theme.px
+        toolbar = ttk.Frame(body)
+        toolbar.pack(fill="x", pady=(px(16), 0))
+        self._button(toolbar, "Flush DNS", "Flush DNS", "Secondary", self.flush).pack(
+            side="right", padx=(px(8), 0))
+        self._button(toolbar, "Reload", "Reload", "Secondary", self.reload).pack(
+            side="right", padx=(px(8), 0))
+        self.search_field = ttk.Entry(toolbar, textvariable=self.query,
+                                      style="Search.TEntry", font=self.theme.body)
+        self.search_field.pack(side="left", fill="x", expand=True)
+        self.search_field.bind("<Escape>", lambda _event: self.query.set(""))
+        self.search_field.bind("<Down>", lambda _event: self.tree.focus_set())
+        self.placeholder = ttk.Label(self.search_field, text="Search by IP address or host name",
+                                     style="Placeholder.TLabel", cursor="xterm")
+        self.placeholder.bind("<Button-1>", lambda _event: self.search_field.focus_set())
+        self.clear_button = ttk.Label(self.search_field, text="\u2715",
+                                      style="Placeholder.TLabel", cursor="hand2")
+        self.clear_button.bind("<Button-1>", lambda _event: self.query.set(""))
+
+    def _build_filters(self, body):
+        px = self.theme.px
+        filters = ttk.Frame(body)
+        filters.pack(fill="x", pady=(px(12), 0))
+        for text, value in STATUS_CHOICES:
+            chip = ttk.Radiobutton(filters, text=text, value=value, variable=self.status_filter,
+                                   style="Segment.TRadiobutton", takefocus=True)
+            chip.pack(side="left", padx=(0, px(6)))
+            chip.label = text
+            self.chips[value] = chip
+        self.family_select = SelectButton(
+            self.theme, filters, self.family_filter, FAMILY_CHOICES)
+        self.family_select.frame.pack(side="right")
+
+    def _build_actions(self, body):
+        px = self.theme.px
+        actions = ttk.Frame(body)
+        actions.pack(side="bottom", fill="x", pady=(px(12), 0))
+        ttk.Label(actions, textvariable=self.selection_text, style="Muted.TLabel").pack(side="left")
+        self._button(actions, "Delete", "Delete", "Danger", self.delete_selected).pack(side="right")
+        self._button(actions, "Edit", "Edit", "Secondary", self.edit_dialog).pack(
+            side="right", padx=(0, px(8)))
+
+    def _build_table(self, body):
+        px, colors = self.theme.px, self.theme.colors
+        card = ttk.Frame(body, style="Card.TFrame", padding=px(8))
+        card.pack(fill="both", expand=True, pady=(px(12), 0))
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(0, weight=1)
+        self.card = card
+        self.tree = ttk.Treeview(card, columns=("host", "ip", "type", "status"), show="headings",
+                                 style="Hosts.Treeview", height=4)
+        for column, title, width, stretch in (
+            ("host", "Host name", 200, True),
+            ("ip", "IP address", 160, True),
+            ("type", "Type", 70, False),
+            ("status", "Status", 120, False),
+        ):
+            self.tree.heading(column, text=title, anchor="w")
+            self.tree.column(column, width=px(width), minwidth=px(60), stretch=stretch)
+        self.tree.tag_configure("stripe", background=colors["stripe"])
+        self.tree.tag_configure("plain", background=colors["surface"])
+        self.tree.tag_configure("blocked", foreground=colors["danger"])
+        scrollbar = ttk.Scrollbar(card, command=self.tree.yview,
+                                  style="Slim.Vertical.TScrollbar")
+
+        def scrolled(first, last):
+            scrollbar.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                scrollbar.grid_remove()
+            else:
+                scrollbar.grid()
+
+        self.tree.configure(yscrollcommand=scrolled)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.empty_label = ttk.Label(card, style="Empty.TLabel", justify="center")
+
+        self.tree.bind("<Double-1>", self._double_click)
+        self.tree.bind("<Return>", lambda _event: self.edit_dialog())
+        self.tree.bind("<Delete>", lambda _event: self.delete_selected())
+        self.tree.bind("<BackSpace>", lambda _event: self.delete_selected())
+        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._selection_changed())
+        self.tree.bind("<FocusIn>", lambda _event: self._table_focused(True))
+        self.tree.bind("<FocusOut>", lambda _event: self._table_focused(False))
+
+    def _table_focused(self, focused):
+        self.card.state(["focus"] if focused else ["!focus"])
+        items = self.tree.get_children()
+        if focused and items and not self.tree.focus():
+            self.tree.focus(items[0])
+            if not self.tree.selection():
+                self.tree.selection_set(items[0])
+
+    def _build_footer(self):
+        px = self.theme.px
+        footer = ttk.Frame(self.root)
+        footer.pack(side="bottom", fill="x")
+        self._divider(footer, fill="x")
+        row = ttk.Frame(footer, padding=(px(16), px(7)))
+        row.pack(fill="x")
+        self.footer = ttk.Label(
+            row, text=f"Developed by {AUTHOR}  \u00b7  {AUTHOR_EMAIL}", style="Muted.TLabel")
+        self.footer.pack(side="right")
+        self.dot = ttk.Label(row, text="\u25cf", style="Tone.TLabel")
+        self.dot.pack(side="left", padx=(0, px(6)))
+        ttk.Label(row, textvariable=self.status, style="Tone.TLabel").pack(side="left")
+        ttk.Label(row, textvariable=self.summary, style="Muted.TLabel").pack(
+            side="left", padx=(px(16), 0))
+        self.dot.configure(foreground=self.theme.colors[TONE_COLORS[self.tone]])
+
+    def _set_status(self, message, tone):
+        self.tone = tone
+        self.status.set(message)
+        self.dot.configure(foreground=self.theme.colors[TONE_COLORS[tone]])
+
+    def _count_choices(self, entries):
+        for value, chip in self.chips.items():
+            blocked = {"blocked": True, "active": False}.get(value)
+            count = len(hosts_core.search(entries, "", blocked=blocked))
+            chip.configure(text=f"{chip.label}  {count}")
+        self.family_select.update([
+            str(len(hosts_core.search(entries, "", family={"4": 4, "6": 6}.get(value))))
+            for _text, value in FAMILY_CHOICES
+        ])
+
+    def _filtering(self):
+        return self.family_filter.get() != "all" or self.status_filter.get() != "all"
+
+    def empty_message(self):
+        if self._shown:
+            return ""
+        if self.document.entries():
+            query = self.query.get().strip()
+            if self._filtering():
+                return "No entries match the current search and filters"
+            return f"No entries match \u201c{query}\u201d"
+        return "No entries yet.\nUse \u201cAdd entry\u201d to create one."
+
+    def rows(self):
+        return [
+            (self._shown[item].ip, self._shown[item].host)
+            for item in self.tree.get_children()
+        ]
+
+    def _show(self, selected=None):
+        if selected is None:
+            selected = self._selected()
+        self.tree.delete(*self.tree.get_children())
+        entries = self.document.entries()
+        matches = hosts_core.search(
+            entries,
+            self.query.get(),
+            family={"4": 4, "6": 6}.get(self.family_filter.get()),
+            blocked={"blocked": True, "active": False}.get(self.status_filter.get()),
+        )
+        self._shown = {}
+        self._count_choices(entries)
+        for entry in matches:
+            kind = f"IPv{hosts_core.family(entry.ip)}"
+            blocked = hosts_core.is_blocked(entry.ip)
+            state = "\u2298  Blocked" if blocked else "\u2713  Active"
+            item = self.tree.insert("", "end", values=(entry.host, entry.ip, kind, state))
+            # Tk may turn numeric-looking cell values into numbers, so keep the originals.
+            self._shown[item] = entry
+        self.tree.selection_set(
+            [item for item, entry in self._shown.items() if entry in selected])
+        total = f"{len(entries)} {'entry' if len(entries) == 1 else 'entries'}"
+        filtered = len(matches) != len(entries)
+        self.summary.set(f"{len(matches)} of {total}" if filtered else total)
+        message = self.empty_message()
+        if message:
+            self.empty_label.configure(text=message)
+            self.empty_label.place(relx=0.5, rely=0.55, anchor="center")
+        else:
+            self.empty_label.place_forget()
+        if self.query.get():
+            self.placeholder.place_forget()
+            self.clear_button.place(relx=1.0, rely=0.5, anchor="e", x=-self.theme.px(10))
+        else:
+            self.clear_button.place_forget()
+            self.placeholder.place(x=self.theme.px(14), rely=0.5, anchor="w")
+        self._selection_changed()
+
+    def _selected(self):
+        return [self._shown[item] for item in self.tree.selection()]
+
+    def _selection_changed(self):
+        selected = set(self.tree.selection())
+        for index, item in enumerate(self.tree.get_children()):
+            # Row tags override the selection colour on some Tk versions.
+            tags = [] if item in selected else ["stripe" if index % 2 else "plain"]
+            if hosts_core.is_blocked(self._shown[item].ip):
+                tags.append("blocked")
+            self.tree.item(item, tags=tags)
+        self.selection_text.set(
+            f"{len(selected)} selected" if selected else "Select a row to edit or delete it")
+        unblocking = self._all_blocked(self._selected())
+        self.buttons["Delete"].configure(text="Unblock" if unblocking else "Delete")
+        self._update_buttons()
+
+    def _update_buttons(self):
+        selected = len(self.tree.selection())
+        enabled = {"Edit": selected == 1, "Delete": selected > 0}
+        for name, button in self.buttons.items():
+            allowed = not self.busy and enabled.get(name, True)
+            button.state(["!disabled"] if allowed else ["disabled"])
+
+    def reload(self):
+        if self.busy:
+            return
+        try:
+            self.text = self.system.read()
+        except OSError as error:
+            self.messages.showerror("Cannot read hosts file", str(error), parent=self.root)
+            self.text = ""
+        self.document = hosts_core.HostsDocument(self.text)
+        self._show()
+
+    def _entry_dialog(self, title, originals=(), block=False, action=None):
+        return dialogs.EntryDialog(
+            self.theme, self.root, title, originals, self.submit, self.history,
+            self.document.matches, block, action)
+
+    def add_dialog(self):
+        if not self.busy:
+            return self._entry_dialog("Add entry")
+
+    def block_dialog(self):
+        if not self.busy:
+            return self._entry_dialog("Block host", block=True, action="Block host")
+
+    def edit_dialog(self):
+        selected = self._selected()
+        if not self.busy and len(selected) == 1:
+            return self._entry_dialog("Edit entry", self.document.related(selected[0]))
+
+    def _double_click(self, event):
+        if self.tree.identify_row(event.y):
+            self.edit_dialog()
+
+    def submit(self, ipv4, ipv6, host, originals=(), parent=None, report=None):
+        if self.busy:
+            return False
+        parent = parent or self.root
+        originals = list(originals)
+
+        def refuse(message):
+            if report:
+                report(message)
+            else:
+                self.messages.showerror("Cannot save", message, parent=parent)
+            return False
+
+        try:
+            pairs = hosts_core.build_pairs(ipv4, ipv6, host)
+        except hosts_core.HostsError as error:
+            return refuse(str(error))
+        document = hosts_core.HostsDocument(self.text)
+        plan = document.plan(pairs, originals)
+        if originals and plan.exists:
+            return refuse(self._already(plan.exists))
+        if not originals and not plan.new and not plan.host_conflicts:
+            return refuse(self._already(plan.exists))
+
+        removals = list(plan.host_conflicts)
+        if removals and not self._confirm_override(pairs[0][1], removals, parent):
+            return False
+        shared = document.ip_conflicts(plan.new, originals, removals)
+        if shared:
+            choice = self._ask_shared_address(pairs[0][1], shared, parent)
+            if choice is None:
+                return False
+            if choice == "replace":
+                removals += shared
+
+        document.apply(pairs, originals, removals)
+        if document.text() != self.text:
+            self._save(document, self._events(pairs, originals, removals))
+        return True
+
+    def _already(self, pairs):
+        if all(hosts_core.is_blocked(ip) for ip, _ in pairs):
+            return f"{pairs[0][1]} is already blocked."
+        listed = ", ".join(f"{host} \u2192 {ip}" for ip, host in pairs)
+        return f"This entry already exists: {listed}"
+
+    def _listed(self, entries):
+        lines = "\n".join(f"{e.ip}   {e.host}" for e in entries[:10])
+        if len(entries) > 10:
+            lines += f"\n... and {len(entries) - 10} more"
+        return lines
+
+    def _localhost_warning(self, entries):
+        if any(e.host.lower() == "localhost" for e in entries):
+            return "\n\nWarning: removing localhost can break your system and applications."
+        return ""
+
+    def _confirm_override(self, host, entries, parent):
+        question = (
+            f"{host} already exists:\n\n{self._listed(entries)}\n\n"
+            "Override? The lines above will be replaced."
+            + self._localhost_warning(entries)
+        )
+        return self.messages.askyesno(
+            "Host already exists", question, parent=parent, confirm="Override", danger=True)
+
+    def _ask_shared_address(self, host, entries, parent):
+        question = (
+            f"This IP address already exists:\n\n{self._listed(entries)}\n\n"
+            f"Replace removes the lines above. Keep both adds {host} and leaves them."
+            + self._localhost_warning(entries)
+        )
+        return self.messages.choose(
+            "IP already exists", question, parent=parent,
+            options=[("Keep both", "keep", "Primary"), ("Replace", "replace", "Danger")])
+
+    def _events(self, pairs, originals, removals):
+        wanted = {(hosts_core.normalize_ip(ip), host.lower()) for ip, host in pairs}
+        events = [
+            ("unblock", e.ip, e.host) for e in [*originals, *removals]
+            if hosts_core.is_blocked(e.ip)
+            and (hosts_core.normalize_ip(e.ip), e.host.lower()) not in wanted
+        ]
+        unchanged = {(e.ip, e.host) for e in originals}
+        for ip, host in pairs:
+            if (ip, host) in unchanged:
+                continue
+            if hosts_core.is_blocked(ip):
+                action = "block"
+            else:
+                action = "edit" if originals else "add"
+            events.append((action, ip, host))
+        return events
+
+    def _all_blocked(self, entries):
+        return bool(entries) and all(hosts_core.is_blocked(e.ip) for e in entries)
+
+    def delete_selected(self):
+        selected = self._selected()
+        if self.busy or not selected:
+            return
+        unblocking = self._all_blocked(selected)
+        doomed = []
+        for entry in selected:
+            group = (
+                self.document.related(entry) if hosts_core.is_blocked(entry.ip) else [entry]
+            )
+            doomed += [e for e in group if e not in doomed]
+        if unblocking:
+            count = len({e.host.lower() for e in doomed})
+            noun = "host" if count == 1 else "hosts"
+            verb, summary = "Unblock", f"This will unblock {count} {noun}:"
+        else:
+            noun = "entry" if len(doomed) == 1 else "entries"
+            verb, summary = "Delete", f"This will remove {len(doomed)} {noun}:"
+        question = f"{summary}\n\n{self._listed(doomed)}{self._localhost_warning(doomed)}"
+        if not self.messages.askyesno(
+            f"{verb} {noun}?", question, parent=self.root, confirm=verb, danger=not unblocking
+        ):
+            return
+        document = hosts_core.HostsDocument(self.text)
+        document.delete(doomed)
+        self._save(document, [
+            ("unblock", e.ip, e.host) for e in doomed if hosts_core.is_blocked(e.ip)
+        ])
+
+    def _save(self, document, events):
+        new, old = document.text(), self.text
+        self._run(
+            "Saving and flushing DNS...",
+            lambda: self.system.save(new, old),
+            "Saved and DNS cache flushed.",
+            "The change was saved, but the DNS cache could not be flushed.",
+            events,
+        )
+
+    def flush(self):
+        if not self.busy:
+            self._run(
+                "Flushing DNS...",
+                self.system.flush,
+                "DNS cache flushed.",
+                "The DNS cache could not be flushed. No supported cache service may be running.",
+            )
+
+    def _run(self, progress, task, success, flush_failure, events=()):
+        self.busy = True
+        self._update_buttons()
+        self._set_status(progress, "busy")
+        outcome = []
+
+        def work():
+            try:
+                task()
+                outcome.append(None)
+            except Exception as error:
+                outcome.append(error)
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+
+        def poll():
+            if worker.is_alive():
+                self.root.after(100, poll)
+                return
+            self.busy = False
+            self.reload()
+            error = outcome[0]
+            self._finish(error, success, flush_failure)
+            if error is None or isinstance(error, system_ops.FlushFailed):
+                self._remember(events)
+
+        self.root.after(50, poll)
+
+    def _remember(self, events):
+        if not events:
+            return
+        try:
+            self.history.record(events)
+        except OSError:
+            self._set_status(
+                f"{self.status.get()} History could not be written.", self.tone)
+
+    def _finish(self, error, success, flush_failure):
+        if error is None:
+            self._set_status(success, "success")
+        elif isinstance(error, system_ops.Cancelled):
+            self._set_status("Administrator prompt cancelled. Nothing was changed.", "idle")
+        elif isinstance(error, system_ops.FlushFailed):
+            self._set_status(flush_failure, "error")
+            self.messages.showwarning("DNS flush failed", flush_failure, parent=self.root)
+        else:
+            self._set_status("The operation failed.", "error")
+            self.messages.showerror("Operation failed", str(error), parent=self.root)
+
+
+def set_window_icon(root, platform=sys.platform):
+    # macOS takes the icon from the app bundle; a window icon would replace it with a smaller one.
+    if platform == "darwin":
+        return
+    folder = Path(__file__).parent
+    paths = [folder / f"icon-{size}.png" for size in (128, 64)]
+    if all(path.exists() for path in paths):
+        root._icons = [tk.PhotoImage(master=root, file=str(path)) for path in paths]
+        root.iconphoto(True, *root._icons)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == [system_ops.HELPER_FLAG]:
+        sys.exit(privileged.main(argv[1:]))
+    parser = argparse.ArgumentParser(description="View and edit the hosts file.")
+    parser.add_argument("--hosts-file", help="use another file instead of the system hosts file")
+    parser.add_argument("--version", action="version", version=f"Hosts Manager {VERSION}")
+    arguments = parser.parse_args(argv)
+    if sys.platform == "win32":
+        import ctypes
+
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError):
+            pass
+    root = tk.Tk(className="hostsManager" if sys.platform.startswith("linux") else "Tk")
+    set_window_icon(root)
+    data = history_store.default_path().parent
+    App(root, system_ops.System(arguments.hosts_file),
+        history=history_store.History(data / "history.json"),
+        settings=settings_store.Settings(data / "settings.json"),
+        detect=settings_store.system_theme)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
