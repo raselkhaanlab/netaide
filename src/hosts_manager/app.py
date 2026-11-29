@@ -21,6 +21,7 @@ AUTHOR_EMAIL = "mdraselkhanparla@gmail.com"
 STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
 FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
 SYSTEM_CHECK_MS = 3000
+ROW_LIMIT = 1000
 THEME_CHOICES = (("System", "system"), ("Light", "light"), ("Dark", "dark"),
                  ("High contrast", "contrast"))
 TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error": "danger"}
@@ -45,6 +46,7 @@ class App:
         self.text = ""
         self.document = hosts_core.HostsDocument("")
         self._shown = {}
+        self._counted = None
         self.query = tk.StringVar(root)
         self.status = tk.StringVar(root, "Ready")
         self.summary = tk.StringVar(root)
@@ -383,14 +385,19 @@ class App:
         self.dot.configure(foreground=self.theme.colors[TONE_COLORS[tone]])
 
     def _count_choices(self, entries):
+        if self._counted is None or self._counted[0] is not self.document:
+            blocked = sum(hosts_core.is_blocked(e.ip) for e in entries)
+            six = sum(hosts_core.family(e.ip) == 6 for e in entries)
+            total = len(entries)
+            self._counted = (
+                self.document,
+                {"all": total, "blocked": blocked, "active": total - blocked},
+                {"all": total, "4": total - six, "6": six},
+            )
+        _, statuses, families = self._counted
         for value, chip in self.chips.items():
-            blocked = {"blocked": True, "active": False}.get(value)
-            count = len(hosts_core.search(entries, "", blocked=blocked))
-            chip.configure(text=f"{chip.label}  {count}")
-        self.family_select.update([
-            str(len(hosts_core.search(entries, "", family={"4": 4, "6": 6}.get(value))))
-            for _text, value in FAMILY_CHOICES
-        ])
+            chip.configure(text=f"{chip.label}  {statuses[value]}")
+        self.family_select.update([str(families[value]) for _text, value in FAMILY_CHOICES])
 
     def _filtering(self):
         return self.family_filter.get() != "all" or self.status_filter.get() != "all"
@@ -424,18 +431,23 @@ class App:
         )
         self._shown = {}
         self._count_choices(entries)
-        for entry in matches:
+        # Drawing every row of a large block list would stall each keystroke.
+        for entry in matches[:ROW_LIMIT]:
             kind = f"IPv{hosts_core.family(entry.ip)}"
             blocked = hosts_core.is_blocked(entry.ip)
             state = "\u2298  Blocked" if blocked else "\u2713  Active"
             item = self.tree.insert("", "end", values=(entry.host, entry.ip, kind, state))
             # Tk may turn numeric-looking cell values into numbers, so keep the originals.
             self._shown[item] = entry
+        selected = set(selected)
         self.tree.selection_set(
             [item for item, entry in self._shown.items() if entry in selected])
         total = f"{len(entries)} {'entry' if len(entries) == 1 else 'entries'}"
         filtered = len(matches) != len(entries)
-        self.summary.set(f"{len(matches)} of {total}" if filtered else total)
+        summary = f"{len(matches)} of {total}" if filtered else total
+        if len(matches) > ROW_LIMIT:
+            summary = f"Showing first {ROW_LIMIT} of {summary}. Search to narrow."
+        self.summary.set(summary)
         message = self.empty_message()
         if message:
             self.empty_label.configure(text=message)
@@ -609,12 +621,13 @@ class App:
         if self.busy or not selected:
             return
         unblocking = self._all_blocked(selected)
-        doomed = []
+        doomed = {}
         for entry in selected:
             group = (
                 self.document.related(entry) if hosts_core.is_blocked(entry.ip) else [entry]
             )
-            doomed += [e for e in group if e not in doomed]
+            doomed.update(dict.fromkeys(group))
+        doomed = list(doomed)
         if unblocking:
             count = len({e.host.lower() for e in doomed})
             noun = "host" if count == 1 else "hosts"

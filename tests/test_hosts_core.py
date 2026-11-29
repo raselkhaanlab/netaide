@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from hosts_manager import hosts_core as core
@@ -264,6 +265,37 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(self.matches("1.1.", "zz", ""), ([], []))
         self.assertEqual(self.matches("0.0.0.0", "", ""), ([], []))
         self.assertEqual(self.matches("1.1.1.1", "", "a", originals=[0]), ([], []))
+
+
+class LargeFileTest(unittest.TestCase):
+    def setUp(self):
+        self.doc = core.HostsDocument(
+            "".join(f"0.0.0.0 ad{i}.test\n10.1.{i % 250}.1 real{i}.test\n" for i in range(20000)))
+
+    def test_grouping_many_hosts_is_fast(self):
+        entries = self.doc.entries()[:1000]
+        start = time.perf_counter()
+        for entry in entries:
+            self.doc.related(entry)
+        self.assertLess(time.perf_counter() - start, 2)
+
+    def test_live_warnings_are_fast(self):
+        self.doc.matches("10.1.1.1", "", "ad5.test")
+        start = time.perf_counter()
+        for _ in range(200):
+            host, address = self.doc.matches("10.1.1.1", "", "AD5.test")
+        self.assertLess(time.perf_counter() - start, 2)
+        self.assertEqual((len(host), len(address)), (1, 80))
+
+    def test_cache_follows_edits(self):
+        doc = core.HostsDocument("1.1.1.1 a\n2.2.2.2 b\n")
+        first = doc.entries()[0]
+        self.assertEqual(len(doc.related(first)), 1)
+        doc.apply([("3.3.3.3", "c")])
+        self.assertEqual([e.host for e in doc.entries()], ["a", "b", "c"])
+        doc.delete([doc.entries()[0]])
+        self.assertEqual([e.host for e in doc.entries()], ["b", "c"])
+        self.assertEqual(doc.matches("", "", "a"), ([], []))
 
 
 class DeleteTest(unittest.TestCase):

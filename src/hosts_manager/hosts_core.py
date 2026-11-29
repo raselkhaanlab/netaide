@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 BOM = "\ufeff"
 BLOCK_ADDRESSES = {4: "0.0.0.0", 6: "::"}
@@ -44,6 +45,7 @@ def family(ip: str) -> int:
     return 6 if ":" in ip else 4
 
 
+@lru_cache(maxsize=65536)
 def normalize_ip(ip: str) -> str:
     parsed = _parse_ip(ip.strip())
     return parsed[1].lower() if parsed else ip.strip().lower()
@@ -106,25 +108,42 @@ class HostsDocument:
     def __init__(self, text: str):
         self._lines = LINE.findall(text)
         self._newline = "\r\n" if "\r\n" in text else "\n"
+        self._forget()
+
+    def _forget(self):
+        self._entries = None
+        self._indexes = None
 
     def text(self) -> str:
         return "".join(self._lines)
 
     def entries(self) -> list[Entry]:
-        found = []
-        for number, line in enumerate(self._lines):
-            _, tokens, _, _ = _split(line)
-            if len(tokens) < 2 or not _is_ip(tokens[0]):
-                continue
-            found.extend(
-                Entry(tokens[0], host, number, position)
-                for position, host in enumerate(tokens[1:])
-            )
-        return found
+        if self._entries is None:
+            found = []
+            for number, line in enumerate(self._lines):
+                _, tokens, _, _ = _split(line)
+                if len(tokens) < 2 or not _is_ip(tokens[0]):
+                    continue
+                found.extend(
+                    Entry(tokens[0], host, number, position)
+                    for position, host in enumerate(tokens[1:])
+                )
+            self._entries = found
+        return list(self._entries)
+
+    def _index(self):
+        """Entries grouped by host name and by address, for large files such as block lists."""
+        if self._indexes is None:
+            hosts, addresses = {}, {}
+            for e in self.entries():
+                hosts.setdefault(e.host.lower(), []).append(e)
+                addresses.setdefault(normalize_ip(e.ip), []).append(e)
+            self._indexes = hosts, addresses
+        return self._indexes
 
     def related(self, entry: Entry) -> list[Entry]:
         """The entries edited or unblocked together with the given one."""
-        same_host = [e for e in self.entries() if e.host.lower() == entry.host.lower()]
+        same_host = self._index()[0].get(entry.host.lower(), [])
         if is_blocked(entry.ip):
             return [e for e in same_host if is_blocked(e.ip)]
         other = next(
@@ -188,11 +207,16 @@ class HostsDocument:
         }
         typed -= {normalize_ip(e.ip) for e in originals}
         own_hosts = {e.host.lower() for e in originals}
-        others = [e for e in self.entries() if e not in originals]
-        same_host = [
-            e for e in others if e.host.lower() == host and host not in own_hosts
+        hosts, addresses = self._index()
+        same_host = [] if host in own_hosts else [
+            e for e in hosts.get(host, []) if e not in originals
         ]
-        same_ip = [e for e in others if normalize_ip(e.ip) in typed and e not in same_host]
+        shown = set(same_host)
+        same_ip = sorted(
+            (e for address in typed for e in addresses.get(address, [])
+             if e not in originals and e not in shown),
+            key=lambda e: (e.line, e.position),
+        )
         return same_host, same_ip
 
     def _append(self, ip: str, host: str):
@@ -200,6 +224,7 @@ class HostsDocument:
         self._insert(len(self._lines), ip, host)
         if not had_final_newline:
             self._lines[-1] += self._newline
+            self._forget()
 
     def _insert(self, index: int, ip: str, host: str):
         if index and not self._lines[index - 1].endswith("\n"):
@@ -208,6 +233,7 @@ class HostsDocument:
         else:
             ending = self._newline
         self._lines.insert(index, f"{ip}\t{host}{ending}")
+        self._forget()
 
     def _rewrite(self, number: int, ip: str, hosts: list[str]):
         prefix, _, comment, ending = _split(self._lines[number])
@@ -215,6 +241,7 @@ class HostsDocument:
         if comment:
             line += f" {comment}"
         self._lines[number] = prefix + line + ending
+        self._forget()
 
     def _change(self, updates: dict, removals):
         changes: dict[int, dict[int, tuple | None]] = {}
@@ -244,6 +271,7 @@ class HostsDocument:
                 self._rewrite(number, ip, [host])
             else:
                 del self._lines[number]
+                self._forget()
                 continue
             for offset, (ip, host) in enumerate(moved, 1):
                 self._insert(number + offset, ip, host)

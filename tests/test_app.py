@@ -742,6 +742,24 @@ class AppTest(unittest.TestCase):
         self.wait()
         self.assertIn(("::4", "a.test"), self.app.rows())
 
+    def test_large_file_shows_a_limited_number_of_rows(self):
+        self.load("".join(f"0.0.0.0 ad{i}.test\n" for i in range(app.ROW_LIMIT + 500)))
+        self.assertEqual(len(self.app.rows()), app.ROW_LIMIT)
+        self.assertIn(f"first {app.ROW_LIMIT}", self.app.summary.get())
+        self.assertIn(f"{app.ROW_LIMIT + 500} entries", self.app.summary.get())
+        self.assertEqual(self.app.chips["blocked"].cget("text"), f"Blocked  {app.ROW_LIMIT + 500}")
+        self.app.query.set(f"ad{app.ROW_LIMIT + 499}.test")
+        self.assertEqual(len(self.app.rows()), 1)
+
+    def test_unblocking_many_hosts_in_a_large_file_is_fast(self):
+        self.load("".join(f"0.0.0.0 ad{i}.test\n:: ad{i}.test\n" for i in range(10000)))
+        self.messages.answer = False
+        self.app.tree.selection_set(self.app.tree.get_children()[:500])
+        start = time.perf_counter()
+        self.app.delete_selected()
+        self.assertLess(time.perf_counter() - start, 3)
+        self.assertIn("unblock 250 hosts", self.messages.shown[-1])
+
     def test_summary_counts_shown_entries(self):
         self.assertEqual(self.app.summary.get(), "2 entries")
         self.app.query.set("api")
