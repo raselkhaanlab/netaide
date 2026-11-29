@@ -7,6 +7,8 @@ from pathlib import Path
 
 THEMES = ("system", "light", "dark", "contrast")
 ZOOMS = (100, 115, 130, 150)
+TIMEOUTS = (2, 5, 10, 20, 30, 60)
+DEFAULT_TIMEOUT = 5
 
 
 def _output(command):
@@ -56,6 +58,7 @@ class Settings:
         self.path = Path(path) if path else None
         self.theme = "system"
         self.zoom = ZOOMS[0]
+        self.timeout = DEFAULT_TIMEOUT
         if not self.path:
             return
         try:
@@ -67,10 +70,19 @@ class Settings:
                 self.theme = stored["theme"]
             if stored.get("zoom") in ZOOMS:
                 self.zoom = stored["zoom"]
+            if stored.get("timeout") in TIMEOUTS:
+                self.timeout = stored["timeout"]
 
     def save(self, theme, zoom):
         self.theme, self.zoom = theme, zoom
+        self._write()
+
+    def save_timeout(self, timeout):
+        self.timeout = timeout
+        self._write()
+
+    def _write(self):
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
-                json.dumps({"theme": theme, "zoom": zoom}), encoding="utf-8")
+            stored = {"theme": self.theme, "zoom": self.zoom, "timeout": self.timeout}
+            self.path.write_text(json.dumps(stored), encoding="utf-8")

@@ -15,6 +15,18 @@ class SettingsTest(unittest.TestCase):
         store = settings.Settings(self.path)
         self.assertEqual((store.theme, store.zoom), ("system", 100))
 
+    def test_lookup_timeout_defaults_persists_and_rejects_unknown_values(self):
+        self.assertEqual(settings.Settings(self.path).timeout, 5)
+        store = settings.Settings(self.path)
+        store.save("dark", 115)
+        store.save_timeout(30)
+        again = settings.Settings(self.path)
+        self.assertEqual((again.theme, again.zoom, again.timeout), ("dark", 115, 30))
+        again.save("light", 100)
+        self.assertEqual(settings.Settings(self.path).timeout, 30)
+        self.path.write_text('{"timeout": 999999}', encoding="utf-8")
+        self.assertEqual(settings.Settings(self.path).timeout, 5)
+
     def test_saved_choice_survives_restart(self):
         for choice in ("contrast", "system"):
             settings.Settings(self.path).save(choice, 130)

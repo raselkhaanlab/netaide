@@ -223,13 +223,14 @@ class DropdownList:
 class SelectButton:
     """A button that opens a dropdown to pick one value of a variable."""
 
-    def __init__(self, theme, parent, variable, choices):
+    def __init__(self, theme, parent, variable, choices, in_dialog=False):
         self.variable = variable
         self.choices = choices
         self.details = [""] * len(choices)
-        self.frame = ttk.Frame(parent)
-        self.button = ttk.Button(self.frame, style="Select.TButton", command=self.toggle,
-                                 image=theme.chevron(), compound="right")
+        prefix = "Dialog" if in_dialog else ""
+        self.frame = ttk.Frame(parent, style="Surface.TFrame" if in_dialog else "TFrame")
+        self.button = ttk.Button(self.frame, style=f"{prefix}Select.TButton",
+                                 command=self.toggle, image=theme.chevron(), compound="right")
         self.button.pack()
         self.dropdown = DropdownList(theme, self.button, self.choose)
         self.button.bind("<Down>", lambda _event: self.move(1))

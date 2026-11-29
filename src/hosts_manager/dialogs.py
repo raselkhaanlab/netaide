@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from . import about
+from . import about, resolver
+from . import settings as settings_store
 from .autocomplete import SuggestField
-from .hosts_core import BLOCK_ADDRESSES, family, is_blocked
+from .dropdown import SelectButton
+from .hosts_core import BLOCK_ADDRESSES, HostsDocument, family, is_blocked
 
 ACTIONS = {"add": "added", "edit": "edited", "block": "blocked", "unblock": "unblocked"}
 THEME_NOTES = {
@@ -386,6 +389,267 @@ class AboutDialog(Dialog):
                            "Could not open it, so the address was copied.")
 
         self.window.after(20, poll)
+
+
+class LookupDialog(Dialog):
+    """Show which addresses a domain resolves to on this computer, and who answered."""
+
+    ROWS = 6
+
+    def __init__(self, theme, parent, app):
+        super().__init__(theme, parent, "Check domain")
+        self.app = app
+        self.busy = False
+        self.detailing = False
+        self.domain = tk.StringVar(self.window)
+        self.headline = tk.StringVar(self.window)
+        self.message = tk.StringVar(self.window)
+        self.timeout_choice = tk.StringVar(self.window, str(app.settings.timeout))
+        self.copy_buttons = []
+        self.server_copy = None
+        self._found = []
+        px = theme.px
+        ttk.Label(self.body, text="See the IP address this computer uses for a domain.",
+                  style="Hint.TLabel").pack(anchor="w", pady=(px(6), px(12)))
+        line = ttk.Frame(self.body, style="Surface.TFrame")
+        line.pack(fill="x")
+        self.resolve_button = ttk.Button(line, text="Resolve", style="DialogPrimary.TButton",
+                                         command=self.resolve)
+        self.resolve_button.pack(side="right", padx=(px(8), 0))
+        self.field = SuggestField(theme, line, self.domain, self._suggestions)
+        self.field.frame.pack(side="left", fill="x", expand=True)
+
+        row = self.button_row()
+        row.pack_configure(side="bottom")
+        self.button(row, "Close", "Secondary", self.close)
+        ttk.Label(row, text="Timeout", style="Hint.TLabel").pack(side="left", padx=(0, px(8)))
+        choices = tuple((f"{s} s", str(s)) for s in settings_store.TIMEOUTS)
+        self.timeout_select = SelectButton(
+            theme, row, self.timeout_choice, choices, in_dialog=True)
+        self.timeout_select.frame.pack(side="left")
+        self.timeout_select.update([""] * len(choices))
+        self.timeout_choice.trace_add("write", lambda *_: self._timeout_changed())
+        ttk.Label(
+            self.body, style="Hint.TLabel", wraplength=px(520), justify="left",
+            text="A browser can get a different answer if it uses Secure DNS, its own cache "
+                 "or a proxy.").pack(side="bottom", anchor="w")
+
+        ttk.Label(self.body, textvariable=self.headline, style="Field.TLabel",
+                  wraplength=px(520), justify="left").pack(anchor="w", pady=(px(14), 0))
+        self.address_card = self._card()
+        self.source_card = self._card()
+        ttk.Label(self.body, textvariable=self.message, style="Warning.TLabel",
+                  wraplength=px(520), justify="left").pack(anchor="w", pady=(px(8), 0))
+        self.window.bind("<Return>", lambda _event: self.resolve())
+        self.show(self.field.entry, (px(580), px(660)))
+
+    def _card(self):
+        """A bordered box that stays out of sight until it has something to show."""
+        holder = ttk.Frame(self.body, style="Surface.TFrame")
+        holder.pack(fill="x")
+        return holder
+
+    def _fill(self, card, title):
+        for child in card.winfo_children():
+            child.destroy()
+        colors, px = self.theme.colors, self.theme.px
+        box = tk.Frame(card, background=colors["surface"], highlightthickness=1,
+                       highlightbackground=colors["border"], highlightcolor=colors["border"],
+                       padx=px(14), pady=px(10))
+        box.pack(fill="x", pady=(px(10), 0))
+        ttk.Label(box, text=title, style="Field.TLabel").pack(anchor="w", pady=(0, px(4)))
+        table = ttk.Frame(box, style="Surface.TFrame")
+        table.pack(fill="x")
+        table.columnconfigure(1, weight=1)
+        return table
+
+    def _row(self, table, number, label, value, copy=None):
+        px = self.theme.px
+        ttk.Label(table, text=label, style="Hint.TLabel").grid(
+            row=number, column=0, sticky="nw", padx=(0, px(16)), pady=px(1))
+        ttk.Label(table, text=value, style="Body.TLabel", wraplength=px(340),
+                  justify="left").grid(row=number, column=1, sticky="w", pady=px(1))
+        if copy is None:
+            return None
+        button = ttk.Button(table, text="Copy", style="DialogLink.TButton",
+                            command=lambda: self._copy(copy))
+        button.grid(row=number, column=2, sticky="e")
+        return button
+
+    def _suggestions(self, query):
+        needle = query.strip().lower()
+        known = [r.host for r in self.app.history.suggest_hosts(needle, unique_hosts=True)]
+        names = dict.fromkeys([*self.app.recent.suggest(needle), *known])
+        return [(name, "", None) for name in list(names)[:50]]
+
+    def _timeout_changed(self):
+        seconds = int(self.timeout_choice.get())
+        self.timeout_select.update([""] * len(settings_store.TIMEOUTS))
+        try:
+            self.app.settings.save_timeout(seconds)
+        except OSError:
+            self.message.set("The timeout could not be saved.")
+
+    def addresses(self):
+        return list(self._found)
+
+    def _clear(self):
+        for card in (self.address_card, self.source_card):
+            for child in card.winfo_children():
+                child.destroy()
+            # An emptied frame keeps its old height unless it is told to shrink.
+            card.configure(height=1)
+        self.copy_buttons, self.server_copy, self._found = [], None, []
+        self.headline.set("")
+        self.message.set("")
+
+    def _copy(self, address):
+        self.window.clipboard_clear()
+        self.window.clipboard_append(address)
+        self.message.set(f"Copied {address}")
+
+    def _background(self, task, timeout, done):
+        """Run task off the interface thread; call done(result, error, finished) in time."""
+        outcome = []
+        started = time.monotonic()
+
+        def work():
+            try:
+                outcome.append((task(), None))
+            except Exception as error:
+                outcome.append((None, error))
+
+        # The thread is left behind if the system call outlasts the timeout.
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+
+        def poll():
+            if not self.window.winfo_exists():
+                return
+            if worker.is_alive() and time.monotonic() - started < timeout:
+                self.window.after(50, poll)
+                return
+            result, error = outcome[0] if outcome else (None, None)
+            done(result, error, bool(outcome))
+
+        self.window.after(20, poll)
+
+    def _hosts_document(self):
+        try:
+            return HostsDocument(self.app.system.read())
+        except OSError:
+            return HostsDocument("")
+
+    def resolve(self):
+        if self.busy or self.detailing:
+            return
+        self.field.close()
+        self._clear()
+        try:
+            host = resolver.extract_host(self.domain.get())
+        except resolver.LookupFailed as error:
+            self.message.set(str(error))
+            return
+        self.busy = True
+        self.resolve_button.state(["disabled"])
+        self.headline.set(f"Looking up {host}\u2026")
+        timeout = self.app.settings.timeout
+        document = self._hosts_document()
+        listed = any(e.host.lower() == host for e in document.entries())
+        resolve, origin = self.app.resolve, self.app.dns_origin
+
+        def task():
+            started = time.monotonic()
+            # Asked first, because looking the name up fills the cache it reports on.
+            came_from = ("", "") if listed else origin(host, timeout / 2)
+            asked = time.monotonic()
+            found = resolve(host)
+            return found, came_from, round((time.monotonic() - asked) * 1000), started
+
+        def done(result, error, finished):
+            self.busy = False
+            self.resolve_button.state(["!disabled"])
+            self._report(host, document, result, error, finished, timeout)
+
+        self._background(task, timeout, done)
+
+    def _report(self, host, document, result, error, finished, timeout):
+        self.headline.set(host)
+        if not finished:
+            self.message.set(
+                f"No answer within {timeout} seconds. The DNS server may be unreachable. "
+                "You can choose a longer timeout below.")
+            return
+        addresses, came_from, millis = ([], ("", ""), None) if error else result[:3]
+        label, note = resolver.source(document, host, addresses)
+        if error and label != "Blocked":
+            self.message.set(str(error))
+            return
+        self.app.recent_add(host)
+        if millis is not None:
+            self.headline.set(f"{host}   \u00b7   {millis} ms")
+        if not addresses:
+            note = "The hosts file blocks this name, so the system returns no address."
+        self.message.set(note)
+        self._show_addresses(addresses)
+        if label in ("Hosts file", "Blocked"):
+            table = self._fill(self.source_card, "Answered by")
+            self._row(table, 0, label, "No DNS server was needed.")
+        else:
+            self._find_server(host, label, came_from, timeout)
+
+    def _show_addresses(self, addresses):
+        self._found = list(addresses)
+        if not addresses:
+            return
+        table = self._fill(self.address_card, "IP address")
+        for number, address in enumerate(addresses[: self.ROWS]):
+            self.copy_buttons.append(
+                self._row(table, number, f"IPv{family(address)}", address, copy=address))
+        if len(addresses) > self.ROWS:
+            self._row(table, self.ROWS, "", f"and {len(addresses) - self.ROWS} more")
+
+    def _find_server(self, host, label, came_from, timeout):
+        interface, origin = came_from
+        table = self._fill(self.source_card, "Answered by")
+        self._row(table, 0, label, "Finding the DNS server\u2026")
+        self.detailing = True
+        servers, name = self.app.dns_servers, self.app.dns_name
+
+        def task():
+            started = time.monotonic()
+            found = servers(host, interface, timeout)
+            left = max(timeout - (time.monotonic() - started), 0.1)
+            title = name(found.addresses[0], min(left, timeout) * 0.8) if found.addresses else ""
+            return found, title
+
+        def done(result, error, finished):
+            self.detailing = False
+            self._show_server(label, origin, result, error, finished)
+
+        self._background(task, timeout, done)
+
+    def _show_server(self, label, origin, result, error, finished):
+        table = self._fill(self.source_card, "Answered by")
+        if not finished or error or not result[0].addresses:
+            reason = ("The system did not answer in time." if not finished
+                      else "The DNS server could not be read from the system.")
+            self._row(table, 0, label, reason)
+            return
+        found, name = result
+        first, others = found.addresses[0], found.addresses[1:]
+        self._row(table, 0, "DNS server", name or "No host name")
+        self.server_copy = self._row(table, 1, "Address", first, copy=first)
+        network = "  \u00b7  ".join(part for part in (found.interface, origin) if part)
+        number = 2
+        if label != "DNS":
+            self._row(table, number, "Also used", "Hosts file")
+            number += 1
+        if network:
+            self._row(table, number, "Network", network)
+            number += 1
+        if others:
+            self._row(table, number, "Also set up", "\n".join(others[:3]))
 
 
 class ShortcutsDialog(Dialog):

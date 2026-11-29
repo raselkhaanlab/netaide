@@ -21,6 +21,8 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
 - Block a host on `0.0.0.0` and `::`, and unblock both in one step
 - Search by part of an IP address or host name; filter by status and address type
 - Warnings and an override prompt when a host or address already exists
+- Check which IP address this computer resolves a domain to, and whether the hosts file, a block
+  or which DNS server answered, with a timeout you choose
 - Suggestions from the hosts you used before
 - DNS flush after every change, plus a manual button
 - Light, dark, high contrast and follow-the-system appearance
@@ -149,6 +151,7 @@ If Tkinter is missing:
 | Delete or unblock | select rows (Ctrl or Shift for several; Cmd on macOS) and choose the button |
 | Flush DNS | **Flush DNS** |
 | Re-read the file | **Reload** |
+| See where a domain points | **Check domain**, type a name or paste a URL, then **Resolve** |
 | Version and contact | **About**, in the footer or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
@@ -165,6 +168,7 @@ On macOS use Cmd in place of Ctrl.
 | Ctrl+N | Add an entry |
 | Ctrl+B | Block a host |
 | Ctrl+F | Search |
+| Ctrl+L | Check a domain |
 | Enter | Edit the selected row |
 | Delete | Delete or unblock the selection |
 | Ctrl+R, F5 | Reload the file |
@@ -174,6 +178,17 @@ On macOS use Cmd in place of Ctrl.
 | F1 | Shortcut list |
 
 ## How it works
+
+**Check domain** asks the operating system's own resolver, the same call other programs use, so the
+hosts file and the system DNS cache apply. No external tool or web service is involved; looking up
+a name that is not in the hosts file sends a normal DNS query. A browser can get a different answer
+if it uses Secure DNS, its own cache or a proxy.
+
+For answers from DNS it also shows the server in use, its host name and the network, read with the
+system's own tools: `resolvectl` on Linux, `scutil` on macOS and PowerShell on Windows. No system
+confirms which server produced a particular answer, so this is the server set up for that network.
+Linux also says whether the answer came from the cache. A lookup stops waiting after the timeout,
+5 seconds unless you choose another.
 
 | System | Hosts file | Permission prompt | DNS flush |
 |--------|------------|-------------------|-----------|
@@ -198,7 +213,7 @@ step.
 History is stored per user, up to 5000 records, and never leaves your computer. Delete the files to
 reset the app.
 
-| System | Folder (`history.json`, `settings.json`) |
+| System | Folder (`history.json`, `settings.json`, `lookups.json`) |
 |--------|--------|
 | Linux | `~/.local/share/hosts-manager/` |
 | macOS | `~/Library/Application Support/HostsManager/` |
@@ -240,6 +255,8 @@ for permission.
 src/hosts_manager/
     app.py            main window and user actions
     about.py          name, version and developer details
+    resolver.py       domain lookup through the system resolver
+    dnsinfo.py        which DNS server the system uses
     dialogs.py        add, edit, confirm and settings windows
     dropdown.py       dropdown list and select button
     autocomplete.py   text field with suggestions

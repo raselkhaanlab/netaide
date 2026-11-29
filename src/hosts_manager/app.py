@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import __version__ as VERSION
-from . import about, dialogs, hosts_core, privileged, system_ops
+from . import about, dialogs, dnsinfo, hosts_core, privileged, resolver, system_ops
 from . import history as history_store
 from . import settings as settings_store
 from . import theme as palette
@@ -26,7 +26,7 @@ TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error"
 
 class App:
     def __init__(self, root, system, messages=None, history=None, settings=None,
-                 detect=lambda: None):
+                 detect=lambda: None, recent=None):
         self.root = root
         self.system = system
         self.history = history or history_store.History()
@@ -36,6 +36,12 @@ class App:
         self.checking = False
         self.settings_dialog = None
         self.about_dialog = None
+        self.lookup_dialog = None
+        self.recent = recent or history_store.RecentNames()
+        self.resolve = resolver.lookup
+        self.dns_origin = dnsinfo.origin
+        self.dns_servers = dnsinfo.servers
+        self.dns_name = dnsinfo.host_name
         self.open_address = webbrowser.open
         self._timers = {}
         self._own_messages = messages is None
@@ -178,6 +184,18 @@ class App:
                 self.theme, self.root, self, THEME_CHOICES)
         return self.settings_dialog
 
+    def recent_add(self, name):
+        try:
+            self.recent.add(name)
+        except OSError:
+            self._set_status("Recent lookups could not be saved.", "error")
+
+    def open_lookup(self):
+        if self.lookup_dialog and self.lookup_dialog.window.winfo_exists():
+            return self.lookup_dialog
+        self.lookup_dialog = dialogs.LookupDialog(self.theme, self.root, self)
+        return self.lookup_dialog
+
     def open_about(self):
         if self.about_dialog and self.about_dialog.window.winfo_exists():
             return self.about_dialog
@@ -202,6 +220,7 @@ class App:
             f"{modifier}-r": self.reload,
             f"{modifier}-F": self.flush,
             f"{modifier}-comma": self.open_settings,
+            f"{modifier}-l": self.open_lookup,
             f"{modifier}-equal": lambda: self.zoom(1),
             f"{modifier}-plus": lambda: self.zoom(1),
             f"{modifier}-minus": lambda: self.zoom(-1),
@@ -229,7 +248,8 @@ class App:
         key = self.modifier
         rows = (
             (f"{key}N", "Add an entry"), (f"{key}B", "Block a host"),
-            (f"{key}F", "Search"), ("Enter", "Edit the selected row"),
+            (f"{key}F", "Search"), (f"{key}L", "Check what a domain resolves to"),
+            ("Enter", "Edit the selected row"),
             ("Delete", "Delete or unblock the selection"), (f"{key}R or F5", "Reload the file"),
             (f"{key}Shift+F", "Flush DNS"), (f"{key}+  and  {key}\u2212", "Change text size"),
             (f"{key}0", "Reset text size"), (f"{key},", "Open settings"),
@@ -288,6 +308,8 @@ class App:
         self._button(heading, "Add", "+  Add entry", "Primary", self.add_dialog).pack(
             side="right")
         self._button(heading, "Block", "\u2298  Block host", "Danger", self.block_dialog).pack(
+            side="right", padx=(0, px(8)))
+        self._button(heading, "Check", "Check domain", "Secondary", self.open_lookup).pack(
             side="right", padx=(0, px(8)))
         self._button(heading, "Settings", "Settings", "Secondary", self.open_settings).pack(
             side="right", padx=(0, px(8)))
@@ -777,7 +799,8 @@ def main(argv=None):
     App(root, system_ops.System(arguments.hosts_file),
         history=history_store.History(data / "history.json"),
         settings=settings_store.Settings(data / "settings.json"),
-        detect=settings_store.system_theme)
+        detect=settings_store.system_theme,
+        recent=history_store.RecentNames(data / "lookups.json"))
     root.mainloop()
 
 

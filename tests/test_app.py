@@ -1,11 +1,12 @@
 import sys
+import threading
 import time
 import tkinter as tk
 import unittest
 from tkinter import ttk
 from unittest import mock
 
-from hosts_manager import about, app, system_ops
+from hosts_manager import about, app, dnsinfo, resolver, system_ops
 
 
 class FakeSystem:
@@ -63,6 +64,10 @@ class AppTest(unittest.TestCase):
         self.system = FakeSystem("127.0.0.1 localhost\n10.0.0.5 api.test\n")
         self.messages = FakeMessages()
         self.app = app.App(self.root, self.system, self.messages)
+        self.app.dns_origin = lambda host, timeout: ("wlan0", "from network")
+        self.app.dns_servers = lambda host, interface, timeout: dnsinfo.Servers(
+            ["192.0.2.53", "2001:db8::53"], interface)
+        self.app.dns_name = lambda address, timeout: "dns.example.test"
 
     def wait(self):
         deadline = time.time() + 5
@@ -864,6 +869,166 @@ class AppTest(unittest.TestCase):
         self.app.flush()
         self.wait()
         self.assertEqual(self.app.tone, "error")
+
+    def check(self, typed, answer):
+        self.app.resolve = answer if callable(answer) else (lambda host: answer)
+        dialog = self.app.open_lookup()
+        dialog.domain.set(typed)
+        dialog.resolve()
+        self.wait_for(lambda: not dialog.busy and not dialog.detailing)
+        return dialog
+
+    def answered(self, dialog):
+        return " | ".join(self.about_texts(dialog.source_card))
+
+    def test_check_domain_shows_addresses_and_dns_server(self):
+        dialog = self.check("https://Example.test/x", ["93.184.0.1", "2001:db8::1"])
+        self.assertIn("example.test", dialog.headline.get())
+        self.assertEqual(dialog.addresses(), ["93.184.0.1", "2001:db8::1"])
+        shown = self.answered(dialog)
+        for expected in ("DNS server", "dns.example.test", "192.0.2.53", "wlan0",
+                         "from network", "2001:db8::53"):
+            self.assertIn(expected, shown)
+        dialog.copy_buttons[1].invoke()
+        self.assertEqual(self.root.clipboard_get(), "2001:db8::1")
+        dialog.server_copy.invoke()
+        self.assertEqual(self.root.clipboard_get(), "192.0.2.53")
+        dialog.close()
+
+    def test_check_domain_says_when_the_server_has_no_name_or_is_unknown(self):
+        self.app.dns_name = lambda address, timeout: ""
+        dialog = self.check("example.test", ["93.184.0.1"])
+        self.assertIn("No host name", self.answered(dialog))
+        dialog.close()
+        self.app.dns_servers = lambda *args: dnsinfo.Servers([], "")
+        dialog = self.check("example.test", ["93.184.0.1"])
+        self.assertIn("could not be read", self.answered(dialog))
+        dialog.close()
+
+    def test_hosts_file_and_blocked_need_no_dns_server(self):
+        asked = []
+        self.app.dns_servers = lambda *args: asked.append(args)
+        self.app.dns_origin = lambda *args: asked.append(args)
+        dialog = self.check("api.test", ["10.0.0.5"])
+        self.assertIn("Hosts file", self.answered(dialog))
+        self.assertIn("No DNS server was needed", self.answered(dialog))
+        dialog.close()
+        self.load("0.0.0.0 ads.test\n")
+        dialog = self.check("ads.test", ["0.0.0.0"])
+        self.assertIn("Blocked", self.answered(dialog))
+        self.assertEqual(asked, [])
+        dialog.close()
+
+    def test_check_domain_explains_failure_and_clears_old_result(self):
+        dialog = self.check("example.test", ["93.184.0.1"])
+
+        def fail(host):
+            raise resolver.LookupFailed("No address found for this name.")
+
+        self.app.resolve = fail
+        dialog.domain.set("missing.test")
+        dialog.resolve()
+        self.wait_for(lambda: not dialog.busy)
+        self.assertIn("No address", dialog.message.get())
+        self.assertEqual(dialog.addresses(), [])
+        self.assertEqual(self.answered(dialog), "")
+        dialog.close()
+
+    def hang(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        return lambda *args: release.wait(20) and []
+
+    def test_lookup_stops_waiting_after_the_chosen_time(self):
+        self.app.settings.timeout = 0.3
+        self.app.resolve = self.hang()
+        dialog = self.app.open_lookup()
+        dialog.domain.set("slow.test")
+        started = time.time()
+        dialog.resolve()
+        self.wait_for(lambda: not dialog.busy)
+        self.assertLess(time.time() - started, 3)
+        self.assertIn("No answer", dialog.message.get())
+        self.assertIn("0.3 seconds", dialog.message.get())
+        self.assertFalse(dialog.resolve_button.instate(["disabled"]))
+        dialog.close()
+
+    def test_slow_server_details_do_not_hide_the_addresses(self):
+        self.app.settings.timeout = 0.3
+        self.app.dns_servers = self.hang()
+        dialog = self.check("example.test", ["93.184.0.1"])
+        self.assertEqual(dialog.addresses(), ["93.184.0.1"])
+        self.assertIn("did not answer in time", self.answered(dialog))
+        dialog.close()
+
+    def test_slow_origin_check_does_not_use_up_the_lookup(self):
+        self.app.settings.timeout = 1
+        received = []
+
+        def origin(host, timeout):
+            received.append(timeout)
+            return "", ""
+
+        self.app.dns_origin = origin
+        self.check("example.test", ["93.184.0.1"]).close()
+        self.assertTrue(0 < received[0] <= 1)
+
+    def test_timeout_can_be_changed_and_is_remembered(self):
+        dialog = self.app.open_lookup()
+        self.assertIn("5 s", dialog.timeout_select.button.cget("text"))
+        dialog.timeout_select.open()
+        dialog.timeout_select.choose(2)
+        self.assertEqual(self.app.settings.timeout, 10)
+        self.assertIn("10 s", dialog.timeout_select.button.cget("text"))
+        dialog.close()
+
+    def test_check_domain_rejects_bad_input_without_looking_up(self):
+        calls = []
+        dialog = self.check("two words", lambda host: calls.append(host) or [])
+        self.assertIn("not a valid domain", dialog.message.get())
+        self.assertEqual(calls, [])
+        dialog.close()
+
+    def test_check_domain_remembers_and_suggests_names(self):
+        self.app.history.record([("add", "10.0.0.9", "added.test")])
+        self.check("checked.test", ["10.0.0.1"]).close()
+        dialog = self.app.open_lookup()
+        dialog.field.open("")
+        self.assertEqual(dialog.field.values(), ["checked.test", "added.test"])
+        dialog.close()
+
+    def test_check_domain_does_not_run_twice_and_survives_closing(self):
+        gate = threading.Event()
+        calls = []
+
+        def slow(host):
+            calls.append(host)
+            gate.wait(5)
+            return ["10.0.0.1"]
+
+        self.app.resolve = slow
+        errors = []
+        self.root.report_callback_exception = lambda *details: errors.append(details)
+        dialog = self.app.open_lookup()
+        dialog.domain.set("a.test")
+        dialog.resolve()
+        dialog.resolve()
+        self.assertTrue(dialog.resolve_button.instate(["disabled"]))
+        dialog.close()
+        gate.set()
+        end = time.time() + 0.5
+        while time.time() < end:
+            self.root.update()
+            time.sleep(0.02)
+        self.assertEqual((calls, errors), (["a.test"], []))
+
+    def test_check_domain_button_and_shortcut(self):
+        self.assertEqual(self.app.buttons["Check"].cget("text"), "Check domain")
+        self.assertTrue(self.root.bind("<Control-l>") or self.root.bind("<Command-l>"))
+        self.app.buttons["Check"].invoke()
+        first = self.app.lookup_dialog
+        self.assertIs(self.app.open_lookup(), first)
+        first.close()
 
     def test_footer_credit_is_small_and_links_to_about(self):
         self.assertEqual(self.app.footer.cget("text"), "Developed by Md Rasel Khan")

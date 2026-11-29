@@ -37,6 +37,33 @@ def _key(ip, host):
     return ip.lower(), host.lower()
 
 
+class RecentNames:
+    """Domain names looked up before, newest first."""
+
+    def __init__(self, path=None, limit=100):
+        self.path = Path(path) if path else None
+        self.limit = limit
+        self._names = []
+        if not self.path:
+            return
+        try:
+            stored = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(stored, list) and all(isinstance(name, str) for name in stored):
+            self._names = stored[:limit]
+
+    def add(self, name):
+        self._names = [name, *(n for n in self._names if n != name)][: self.limit]
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self._names), encoding="utf-8")
+
+    def suggest(self, query):
+        needle = query.strip().lower()
+        return [name for name in self._names if needle in name.lower()]
+
+
 class History:
     def __init__(self, path=None, limit=LIMIT):
         self.path = Path(path) if path else None

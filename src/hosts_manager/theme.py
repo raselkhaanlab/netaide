@@ -304,9 +304,10 @@ class Theme:
             style.map(full, foreground=[("selected", c["soft_text"])],
                       background=[("active", behind)])
 
-        self._button("Select", c["background"], c["text"], c["surface"], c["control"],
-                     c["hover"], c["hover"])
-        style.configure("Select.TButton", font=self.body, padding=(px(14), px(6)))
+        for prefix, behind in (("", c["background"]), ("Dialog", c["surface"])):
+            self._button(f"{prefix}Select", behind, c["text"], c["surface"], c["control"],
+                         c["hover"], c["hover"])
+            style.configure(f"{prefix}Select.TButton", font=self.body, padding=(px(14), px(6)))
 
         for prefix, behind, font in (("", c["background"], self.fine),
                                      ("Dialog", c["surface"], self.body)):

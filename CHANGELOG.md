@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Check domain: see the addresses this computer resolves a name to, the DNS server and host
+  name behind them, and an adjustable timeout
+
 - Linux: uninstall from the menu or dock icon
 
 - New logo
