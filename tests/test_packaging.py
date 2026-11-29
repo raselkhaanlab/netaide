@@ -1,0 +1,177 @@
+import configparser
+import importlib.util
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from hosts_manager import __version__, app, privileged, system_ops
+
+ROOT = Path(__file__).resolve().parent.parent
+PACKAGING = ROOT / "packaging"
+PACKAGE = ROOT / "src" / "hosts_manager"
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FrozenHelperTest(unittest.TestCase):
+    def argv(self, frozen):
+        calls = []
+        ops = system_ops.System(
+            "/h", "linux", lambda argv: calls.append(argv) or (0, ""))
+        with mock.patch.object(sys, "frozen", frozen, create=True):
+            ops.flush()
+        return calls[0]
+
+    def test_source_run_passes_code_to_python(self):
+        argv = self.argv(False)
+        self.assertEqual(argv[:3], [sys.executable, "-I", "-c"])
+        self.assertEqual(argv[-1], "flush")
+
+    def test_packaged_app_relaunches_itself_as_helper(self):
+        self.assertEqual(self.argv(True), [sys.executable, "--helper", "flush"])
+
+    def test_helper_flag_runs_helper_without_opening_a_window(self):
+        with mock.patch.object(privileged, "main", return_value=7) as helper, \
+                mock.patch.object(app.tk, "Tk") as window:
+            with self.assertRaises(SystemExit) as stopped:
+                app.main(["--helper", "flush"])
+        self.assertEqual(stopped.exception.code, 7)
+        helper.assert_called_once_with(["flush"])
+        window.assert_not_called()
+
+
+class WindowIconTest(unittest.TestCase):
+    def test_source_run_sets_the_bundled_icon(self):
+        root = mock.Mock()
+        with mock.patch.object(app.tk, "PhotoImage") as image:
+            app.set_window_icon(root, "linux")
+        loaded = [Path(call.kwargs["file"]) for call in image.call_args_list]
+        self.assertEqual([p.name for p in loaded], ["icon-128.png", "icon-64.png"])
+        for path in loaded:
+            self.assertEqual(path.parent, PACKAGE)
+            self.assertTrue(path.exists())
+        root.iconphoto.assert_called_once()
+
+    def test_bundled_icons_match_the_generator(self):
+        icons = load(PACKAGING / "make_icons.py")
+        for size in (64, 128):
+            self.assertEqual((PACKAGE / f"icon-{size}.png").read_bytes(), icons.png(size))
+
+    def test_macos_keeps_the_bundle_icon(self):
+        root = mock.Mock()
+        app.set_window_icon(root, "darwin")
+        root.iconphoto.assert_not_called()
+
+
+class IconTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.out = Path(folder.name)
+        load(PACKAGING / "make_icons.py").build(cls.out)
+
+    def test_png_sizes(self):
+        for size in (48, 128, 256, 512):
+            data = (self.out / f"hosts-manager-{size}.png").read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))
+
+    def test_windows_icon_lists_every_image(self):
+        data = (self.out / "hosts-manager.ico").read_bytes()
+        reserved, kind, count = struct.unpack("<HHH", data[:6])
+        self.assertEqual((reserved, kind, count), (0, 1, 4))
+        length, offset = struct.unpack("<II", data[14:22])
+        self.assertEqual(data[offset:offset + 4], b"\x89PNG")
+        self.assertGreater(length, 0)
+
+    def test_mac_icon_length_matches(self):
+        data = (self.out / "hosts-manager.icns").read_bytes()
+        self.assertEqual(data[:4], b"icns")
+        self.assertEqual(struct.unpack(">I", data[4:8])[0], len(data))
+
+
+@unittest.skipUnless(shutil.which("dpkg-deb"), "needs dpkg-deb")
+class DebTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name)
+        cls.package = load(PACKAGING / "build_deb.py").build(cls.folder / "dist")
+        cls.tree = cls.folder / "tree"
+        subprocess.run(["dpkg-deb", "-x", cls.package, cls.tree], check=True)
+
+    def field(self, name):
+        return subprocess.run(
+            ["dpkg-deb", "-f", self.package, name], capture_output=True, text=True,
+            check=True).stdout.strip()
+
+    def test_metadata(self):
+        self.assertEqual(self.package.name, f"hosts-manager_{__version__}_all.deb")
+        self.assertEqual(self.field("Version"), __version__)
+        for needed in ("python3", "python3-tk", "pkexec"):
+            self.assertIn(needed, self.field("Depends"))
+        self.assertIn("Md Rasel Khan", self.field("Maintainer"))
+
+    def test_menu_entry_makes_the_app_searchable(self):
+        entry = configparser.ConfigParser(interpolation=None)
+        entry.read(self.tree / "usr/share/applications/hosts-manager.desktop")
+        values = entry["Desktop Entry"]
+        self.assertEqual(values["name"], "Hosts Manager")
+        self.assertEqual(values["exec"], "hosts-manager")
+        self.assertEqual(values["icon"], "hosts-manager")
+        self.assertEqual(values["terminal"], "false")
+        for word in ("hosts", "dns", "block"):
+            self.assertIn(word, values["keywords"].lower())
+        self.assertTrue(
+            (self.tree / "usr/share/icons/hicolor/256x256/apps/hosts-manager.png").exists())
+
+    def test_launcher_and_every_module_are_installed(self):
+        launcher = self.tree / "usr/bin/hosts-manager"
+        self.assertEqual(launcher.stat().st_mode & 0o777, 0o755)
+        share = self.tree / "usr/share/hosts-manager"
+        self.assertTrue((share / "run.py").exists())
+        installed = {p.name for p in (share / "hosts_manager").glob("*.py")}
+        self.assertEqual(installed, {p.name for p in PACKAGE.glob("*.py")})
+
+    def test_window_icons_are_installed_with_the_package(self):
+        package = self.tree / "usr/share/hosts-manager/hosts_manager"
+        for size in (64, 128):
+            self.assertTrue((package / f"icon-{size}.png").exists())
+
+    def test_installed_copy_starts(self):
+        result = subprocess.run(
+            [sys.executable, "-s", "-B", self.tree / "usr/share/hosts-manager/run.py",
+             "--version"], capture_output=True, text=True, cwd=self.folder)
+        self.assertEqual(result.stdout.strip(), f"Hosts Manager {__version__}")
+
+
+class ModuleEntryTest(unittest.TestCase):
+    def test_package_runs_as_a_module(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "hosts_manager", "--version"],
+            capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), f"Hosts Manager {__version__}")
+
+
+class WindowsInstallerTest(unittest.TestCase):
+    def test_script_adds_start_menu_entry_and_uninstaller(self):
+        script = (PACKAGING / "windows.iss").read_text(encoding="utf-8")
+        self.assertIn(r"{autoprograms}\Hosts Manager", script)
+        self.assertIn("UninstallDisplayIcon", script)
+        self.assertIn("{#AppVersion}", script)
+
+
+if __name__ == "__main__":
+    unittest.main()
