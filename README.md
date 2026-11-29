@@ -26,6 +26,9 @@ The app asks for administrator permission only when it saves or flushes. Start i
 
 ### Run from source
 
+Running from source is meant for development. The code that runs as administrator then sits in a
+folder your own programs can change, so install a package for everyday use.
+
 You need [uv](https://docs.astral.sh/uv/) and a Python with Tkinter.
 
 ```bash
@@ -49,7 +52,7 @@ Build the installer for your system (see [Building installers](#building-install
 |--------|---------|---------|--------|
 | Ubuntu, Debian, Mint | `sudo apt install ./hosts-manager_<version>_all.deb` | application menu | `sudo apt remove hosts-manager` |
 | Windows | run `HostsManager-Setup-<version>.exe` | Start menu and Windows search | Installed apps |
-| macOS | open the `.dmg`, drag to Applications | Spotlight and Launchpad | delete the app |
+| macOS | open `HostsManager-<version>-<arch>.pkg` | Spotlight and Launchpad | delete the app from Applications |
 
 The installers are not code-signed. Windows SmartScreen and macOS Gatekeeper warn on first run. On
 macOS, open Privacy & Security and choose "Open Anyway".
@@ -95,13 +98,15 @@ On macOS use Cmd in place of Ctrl.
 | macOS | `/etc/hosts` | system password dialog, for save and flush | `dscacheutil -flushcache` and `killall -HUP mDNSResponder` |
 | Windows | `%SystemRoot%\System32\drivers\etc\hosts` | UAC, for save only | `ipconfig /flushdns` |
 
-The window runs without elevated rights. Saving starts a small helper as administrator, which
-checks the new content against a hash before writing it.
+The window runs without elevated rights. Saving starts a small helper as administrator. It writes
+only the system hosts file, checks the new content against a hash, and replaces the file in one
+step.
 
 ### Safety
 
 - The previous file is copied to `hosts.hosts-manager.bak`, next to the hosts file, before each
   save. It holds one version.
+- A symbolic link in place of the backup is replaced, never written through.
 - Nothing is saved if the file changed since the app last read it.
 - Comments and blank lines are kept. A line you edit or delete from is re-spaced.
 
@@ -119,6 +124,7 @@ reset the app.
 ## Limitations
 
 - Blocking covers the exact name, not its subdomains.
+- The table shows the first 1000 matching rows; search to reach the others.
 - Commented-out entries are not listed.
 - Browsers can keep their own DNS cache; restart the browser if it still uses an old address.
 - Windows security software may block changes to the hosts file.
@@ -142,7 +148,8 @@ To try changes without touching the real file:
 uv run hosts-manager --hosts-file path/to/copy-of-hosts
 ```
 
-Saving still flushes DNS, so Linux and macOS still ask for permission.
+That file is written with your own rights. Saving still flushes DNS, so Linux and macOS still ask
+for permission.
 
 ### Project layout
 
