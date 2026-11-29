@@ -13,6 +13,12 @@ from . import privileged
 
 WINDOWS_CANCELLED = 1223
 HELPER_FLAG = "--helper"
+# Read once at start, so editing the file while the app runs cannot change what runs as
+# administrator. A packaged app has no source file to read.
+_HELPER_SOURCE = (
+    None if getattr(sys, "frozen", False)
+    else Path(privileged.__file__).read_text(encoding="utf-8")
+)
 
 
 class SystemOpError(Exception):
@@ -55,8 +61,7 @@ def helper_command(args):
     # A packaged app has neither a separate Python nor source files, so it re-runs itself.
     if getattr(sys, "frozen", False):
         return [sys.executable, HELPER_FLAG, *args]
-    source = Path(privileged.__file__).read_text(encoding="utf-8")
-    return [sys.executable, "-I", "-c", source, *args]
+    return [sys.executable, "-I", "-c", _HELPER_SOURCE, *args]
 
 
 def elevated_command(argv, platform, which=shutil.which):
@@ -158,6 +163,7 @@ def check(code, platform, stderr):
         "Nothing was saved.",
         privileged.WRITE_FAILED: "The hosts file could not be written. "
         "Security software or a read-only file system may be blocking it.",
+        privileged.FORBIDDEN: "Only the system hosts file may be written as administrator.",
     }
     message = reasons.get(code, f"The administrator command failed (code {code}).")
     raise SystemOpError(f"{message}\n{stderr}".strip())
@@ -190,12 +196,27 @@ class System:
         try:
             with os.fdopen(handle, "wb") as file:
                 file.write(new)
-            self._helper(
-                "apply",
+            arguments = (
                 os.path.abspath(self.path),
                 temp,
                 hashlib.sha256(new).hexdigest(),
                 hashlib.sha256(old).hexdigest(),
             )
+            if self._is_system_file():
+                self._helper("apply", *arguments)
+            else:
+                self._save_as_user(arguments)
         finally:
             os.unlink(temp)
+
+    def _is_system_file(self):
+        system = os.path.abspath(hosts_path(self.platform))
+        return os.path.normcase(os.path.abspath(self.path)) == os.path.normcase(system)
+
+    def _save_as_user(self, arguments):
+        """Another file is written with the user's own rights; only the flush is elevated."""
+        check(privileged.apply(*arguments), "linux", "")
+        try:
+            self.flush()
+        except SystemOpError as error:
+            raise FlushFailed(str(error)) from error

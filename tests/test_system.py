@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import io
 import os
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from hosts_manager import privileged, system_ops
 
@@ -64,7 +66,72 @@ class ApplyTest(unittest.TestCase):
     def apply(self, new_sha=None, old_sha=None, run=None):
         argv = ["apply", str(self.hosts), str(self.new),
                 new_sha or digest(b"new\n"), old_sha or digest(b"old\n")]
-        return privileged.main(argv, "linux", run or FakeRun())
+        return privileged.main(argv, "linux", run or FakeRun(), allowed=str(self.hosts))
+
+    def backup(self):
+        return Path(str(self.hosts) + privileged.BACKUP_SUFFIX)
+
+    def test_refuses_any_file_but_the_system_hosts_file(self):
+        argv = ["apply", str(self.hosts), str(self.new), digest(b"new\n"), digest(b"old\n")]
+        run = FakeRun()
+        self.assertEqual(privileged.main(argv, "linux", run), privileged.FORBIDDEN)
+        self.assertEqual(self.hosts.read_bytes(), b"old\n")
+        self.assertEqual(run.commands, [])
+        self.assertFalse(self.backup().exists())
+
+    def test_system_hosts_path_ignores_the_environment(self):
+        self.assertEqual(privileged.system_hosts_path("linux"), "/etc/hosts")
+        self.assertEqual(privileged.system_hosts_path("darwin"), "/etc/hosts")
+        with mock.patch.dict(os.environ, {"SystemRoot": r"X:\evil"}):
+            self.assertNotIn("evil", privileged.system_hosts_path("win32"))
+
+    @unittest.skipIf(os.name == "nt", "needs symlink permission")
+    def test_backup_never_writes_through_a_symlink(self):
+        victim = self.hosts.with_name("victim")
+        victim.write_bytes(b"precious")
+        self.backup().symlink_to(victim)
+        self.assertEqual(self.apply(), privileged.OK)
+        self.assertEqual(victim.read_bytes(), b"precious")
+        self.assertFalse(self.backup().is_symlink())
+        self.assertEqual(self.backup().read_bytes(), b"old\n")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_replaces_the_file_whole_and_keeps_permissions(self):
+        self.hosts.chmod(0o640)
+        before = self.hosts.stat().st_ino
+        self.assertEqual(self.apply(), privileged.OK)
+        self.assertNotEqual(self.hosts.stat().st_ino, before)
+        self.assertEqual(self.hosts.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.backup().stat().st_mode & 0o777, 0o640)
+        self.assertEqual(
+            sorted(p.name for p in self.hosts.parent.iterdir()),
+            sorted(["hosts", "new", self.backup().name]))
+
+    def test_failed_replace_keeps_the_old_file_and_leaves_no_temp(self):
+        real = os.replace
+
+        def fail_for_hosts(source, target):
+            if str(target) == os.path.realpath(self.hosts):
+                raise PermissionError("denied")
+            return real(source, target)
+
+        with mock.patch.object(privileged.os, "replace", fail_for_hosts), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(self.apply(), privileged.WRITE_FAILED)
+        self.assertEqual(self.hosts.read_bytes(), b"old\n")
+        self.assertEqual(len(list(self.hosts.parent.iterdir())), 3)
+
+    def test_writes_in_place_when_the_file_is_a_mount_point(self):
+        real = os.replace
+
+        def busy_hosts(source, target):
+            if str(target) == os.path.realpath(self.hosts):
+                raise OSError(errno.EBUSY, "busy")
+            return real(source, target)
+
+        with mock.patch.object(privileged.os, "replace", busy_hosts):
+            self.assertEqual(self.apply(), privileged.OK)
+        self.assertEqual(self.hosts.read_bytes(), b"new\n")
 
     def test_writes_backs_up_and_flushes(self):
         run = FakeRun()
@@ -92,13 +159,18 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(self.apply(run=run), privileged.FLUSH_FAILED)
         self.assertEqual(self.hosts.read_bytes(), b"new\n")
 
+    def test_helper_code_is_fixed_when_the_app_starts(self):
+        before = system_ops.helper_command(["flush"])
+        with mock.patch.object(Path, "read_text", return_value="raise SystemExit('changed')"):
+            self.assertEqual(system_ops.helper_command(["flush"]), before)
+
     def test_source_runs_standalone_as_inline_code(self):
         source = Path(privileged.__file__).read_text(encoding="utf-8")
         result = subprocess.run(
             [sys.executable, "-I", "-c", source, "apply", str(self.hosts), str(self.new),
              "wrong", "wrong"]
         )
-        self.assertEqual(result.returncode, privileged.TAMPERED)
+        self.assertEqual(result.returncode, privileged.FORBIDDEN)
 
 
 class PathTest(unittest.TestCase):
@@ -158,7 +230,6 @@ class OutcomeTest(unittest.TestCase):
             system_ops.check(99, "linux", "boom")
 
 
-@unittest.skipIf(os.name == "nt", "POSIX permissions")
 class SaveTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -166,20 +237,38 @@ class SaveTest(unittest.TestCase):
         self.hosts = Path(folder.name, "hosts")
         self.hosts.write_bytes(b"1.1.1.1 a \xff\r\n")
         self.calls = []
+        self.status = None
 
     def launcher(self, argv):
         self.calls.append(argv)
         args = argv[argv.index("-c") + 2:]
-        self.new_content = Path(args[2]).read_bytes()
-        return privileged.main(args, "linux", FakeRun()), ""
+        if self.status is not None:
+            return self.status, ""
+        return privileged.main(args, "linux", FakeRun(), allowed=str(self.hosts)), ""
 
-    def test_round_trip_preserves_bytes_and_removes_temp_file(self):
+    def save(self, as_system_file):
         ops = system_ops.System(str(self.hosts), "linux", self.launcher)
         text = ops.read()
-        saved = ops.save(text + "2.2.2.2 b\r\n", text)
-        self.assertIsNone(saved)
+        target = str(self.hosts) if as_system_file else "/etc/hosts"
+        with mock.patch.object(system_ops, "hosts_path", return_value=target):
+            ops.save(text + "2.2.2.2 b\r\n", text)
+
+    def test_system_file_goes_through_the_helper_and_removes_temp_file(self):
+        self.save(True)
         self.assertEqual(self.hosts.read_bytes(), b"1.1.1.1 a \xff\r\n2.2.2.2 b\r\n")
+        self.assertIn("apply", self.calls[0])
         self.assertFalse(Path(self.calls[0][-3]).exists())
+
+    def test_other_file_is_written_without_elevation_and_only_flush_is_elevated(self):
+        self.save(False)
+        self.assertEqual(self.hosts.read_bytes(), b"1.1.1.1 a \xff\r\n2.2.2.2 b\r\n")
+        self.assertEqual([c[-1] for c in self.calls], ["flush"])
+
+    def test_cancelled_flush_after_writing_other_file_is_not_reported_as_unchanged(self):
+        self.status = 126
+        with self.assertRaises(system_ops.FlushFailed):
+            self.save(False)
+        self.assertIn(b"2.2.2.2 b", self.hosts.read_bytes())
 
     def test_flush_passes_flush_action(self):
         ops = system_ops.System(
