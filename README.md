@@ -1,3 +1,5 @@
+<img src="packaging/icons/hosts-manager-128.png" alt="Hosts Manager logo" width="96">
+
 # Hosts Manager
 
 A desktop app to view, edit and block entries in your hosts file, and to flush the DNS cache.
@@ -8,6 +10,10 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
 | Dark theme | Add entry |
 |------------|-----------|
 | ![Main window, dark theme](docs/images/main-dark.png) | ![Add entry dialog](docs/images/add-entry.png) |
+
+| Settings | About |
+|----------|-------|
+| ![Settings window](docs/images/settings.png) | ![About window](docs/images/about.png) |
 
 ## Features
 
@@ -22,9 +28,97 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
 
 ## Installation
 
-The app asks for administrator permission only when it saves or flushes. Start it as a normal user.
+Download the file for your system from the
+[Releases page](https://github.com/raselkhaanlab/hosts-manager/releases/latest). The installers
+need no separate Python on Windows or macOS.
 
-### Run from source
+| System | File |
+|--------|------|
+| Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later | `hosts-manager_<version>_all.deb` |
+| Windows, 64-bit | `HostsManager-Setup-<version>.exe` |
+| Mac with Apple silicon | `HostsManager-<version>-arm64.pkg` |
+| Mac with an Intel processor | `HostsManager-<version>-x86_64.pkg` |
+
+The app asks for administrator permission only when it saves or flushes. Start it as a normal user.
+The installers are not code-signed, so Windows and macOS warn before the first install.
+
+### Linux
+
+1. Open a terminal in the folder with the downloaded file.
+2. Install it. Keep the `./`, otherwise `apt` searches online for that name.
+
+   ```bash
+   sudo apt install ./hosts-manager_<version>_all.deb
+   ```
+
+3. Open the application menu and search for **Hosts Manager**, or run `hosts-manager`.
+
+To update, install the newer file the same way. Other distributions can
+[run from source](#run-from-source).
+
+### Windows
+
+1. Double-click `HostsManager-Setup-<version>.exe`.
+2. If **Windows protected your PC** appears, choose **More info**, then **Run anyway**.
+3. Allow the administrator prompt and follow the steps. A desktop shortcut is optional.
+4. Press the Windows key and type **Hosts Manager**.
+
+To update, run the newer installer.
+
+### macOS
+
+1. Double-click the `.pkg` file for your processor. **Apple menu > About This Mac** shows which one
+   you have.
+2. If macOS blocks it, open **System Settings > Privacy & Security** and choose **Open Anyway**.
+3. Follow the installer and enter your password.
+4. Open **Hosts Manager** from Spotlight, Launchpad or the Applications folder.
+
+To update, install the newer package.
+
+## Uninstall
+
+Uninstalling does not change your hosts file: entries and blocked hosts stay as they are. To undo
+them, delete or unblock them in the app first.
+
+### Linux
+
+Right-click the **Hosts Manager** icon in the application menu or dock, choose
+**Uninstall Hosts Manager** and enter your password. Or use a terminal:
+
+```bash
+sudo apt remove hosts-manager
+```
+
+Optional, to remove your history, settings and the last backup:
+
+```bash
+rm -rf ~/.local/share/hosts-manager
+sudo rm -f /etc/hosts.hosts-manager.bak
+```
+
+### Windows
+
+1. Open **Settings > Apps > Installed apps**.
+2. Find **Hosts Manager**, open its menu and choose **Uninstall**.
+
+Optional: delete the folder `%APPDATA%\HostsManager` (history and settings) and the file
+`C:\Windows\System32\drivers\etc\hosts.hosts-manager.bak` (needs administrator rights).
+
+### macOS
+
+```bash
+sudo rm -rf "/Applications/Hosts Manager.app"
+sudo pkgutil --forget com.mdraselkhan.hostsmanager
+```
+
+Optional, to remove your history, settings and the last backup:
+
+```bash
+rm -rf ~/Library/Application\ Support/HostsManager
+sudo rm -f /etc/hosts.hosts-manager.bak
+```
+
+## Run from source
 
 Running from source is meant for development. The code that runs as administrator then sits in a
 folder your own programs can change, so install a package for everyday use.
@@ -32,6 +126,7 @@ folder your own programs can change, so install a package for everyday use.
 You need [uv](https://docs.astral.sh/uv/) and a Python with Tkinter.
 
 ```bash
+git clone https://github.com/raselkhaanlab/hosts-manager.git
 cd hosts-manager
 uv run hosts-manager
 ```
@@ -43,19 +138,6 @@ If Tkinter is missing:
 | Ubuntu, Debian | `sudo apt install python3-tk` |
 | macOS | use the python.org installer, or `brew install python-tk` |
 | Windows | re-run the python.org installer and enable "tcl/tk" |
-
-### Install as a desktop app
-
-Build the installer for your system (see [Building installers](#building-installers)), then:
-
-| System | Install | Find it | Remove |
-|--------|---------|---------|--------|
-| Ubuntu, Debian, Mint | `sudo apt install ./hosts-manager_<version>_all.deb` | application menu | `sudo apt remove hosts-manager` |
-| Windows | run `HostsManager-Setup-<version>.exe` | Start menu and Windows search | Installed apps |
-| macOS | open `HostsManager-<version>-<arch>.pkg` | Spotlight and Launchpad | delete the app from Applications |
-
-The installers are not code-signed. Windows SmartScreen and macOS Gatekeeper warn on first run. On
-macOS, open Privacy & Security and choose "Open Anyway".
 
 ## Usage
 
@@ -157,6 +239,7 @@ for permission.
 ```
 src/hosts_manager/
     app.py            main window and user actions
+    about.py          name, version and developer details
     dialogs.py        add, edit, confirm and settings windows
     dropdown.py       dropdown list and select button
     autocomplete.py   text field with suggestions
@@ -167,7 +250,7 @@ src/hosts_manager/
     system_ops.py     elevation and file access per system
     privileged.py     helper that runs as administrator
 tests/                pytest suite
-packaging/            installer builders and icons
+packaging/            installer builders, logo drawing and icons
 docs/                 screenshots and decision records
 ```
 
