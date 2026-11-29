@@ -26,12 +26,16 @@ class Dialog:
         self.window.configure(background=theme.colors["surface"])
         if parent.winfo_viewable():
             self.window.transient(parent)
-        self.body = ttk.Frame(self.window, style="Surface.TFrame", padding=theme.px(24))
+        self.body = self._new_body(title)
         self.body.pack(fill="both", expand=True)
-        ttk.Label(self.body, text=title, style="Heading.TLabel").pack(anchor="w")
         self.window.bind("<Escape>", lambda _event: self.close())
         self._previous_grab = None
         self._retry = None
+
+    def _new_body(self, title):
+        body = ttk.Frame(self.window, style="Surface.TFrame", padding=self.theme.px(24))
+        ttk.Label(body, text=title, style="Heading.TLabel").pack(anchor="w")
+        return body
 
     def button_row(self):
         row = ttk.Frame(self.body, style="Surface.TFrame")
@@ -43,17 +47,10 @@ class Dialog:
         button.pack(side="right", padx=(self.theme.px(8), 0))
         return button
 
-    def show(self, focus, position=None, size=None):
+    def show(self, focus, size=None):
         window, parent = self.window, self.parent
-        window.update_idletasks()
-        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
-        if size:
-            # Never smaller than the content, so large text cannot cut controls off.
-            width, height = max(size[0], width), max(size[1], height)
-            window.geometry(f"{width}x{height}")
-        if position:
-            window.geometry(f"+{position[0]}+{position[1]}")
-        elif parent.winfo_viewable():
+        width, height = self._fit(size)
+        if parent.winfo_viewable():
             x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
             y = parent.winfo_rooty() + (parent.winfo_height() - height) // 3
             window.geometry(f"+{max(x, 0)}+{max(y, 0)}")
@@ -61,6 +58,17 @@ class Dialog:
         window.deiconify()
         self._grab()
         focus.focus_set()
+
+    def _fit(self, size):
+        """Set the window size, leaving its position alone, and return it."""
+        window = self.window
+        window.update_idletasks()
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        if size:
+            # Never smaller than the content, so large text cannot cut controls off.
+            width, height = max(size[0], width), max(size[1], height)
+            window.geometry(f"{width}x{height}")
+        return width, height
 
     def _grab(self, attempts=40):
         # Retried from a timer: waiting here, with wait_visibility() or update(), can hang on macOS.
@@ -195,49 +203,81 @@ class MessageDialog(Dialog):
 
 class SettingsDialog(Dialog):
     SHARE_OF_MAIN_WINDOW = 0.9
+    TITLE = "Settings"
 
-    def __init__(self, theme, parent, app, theme_choices, position=None):
-        super().__init__(theme, parent, "Settings")
-        px = theme.px
+    def __init__(self, theme, parent, app, theme_choices):
+        super().__init__(theme, parent, self.TITLE)
+        self.app = app
+        self._choices = theme_choices
+        self._populate()
+        self.show(self.controls.get(app.theme_choice.get(), self.controls["close"]), self._size())
+
+    def refresh(self, theme, resized):
+        """Take on a new appearance inside the same window, so it neither moves nor flashes."""
+        self.theme = theme
+        self.window.configure(background=theme.colors["surface"])
+        if not resized:
+            self.controls["system"].configure(text=self._label("system", "System"))
+            return
+        focused = self.window.focus_get()
+        focus = next((name for name, widget in self.controls.items() if widget is focused), None)
+        previous = self.body
+        self.body = self._new_body(self.TITLE)
+        self._populate()
+        previous.destroy()
+        self.body.pack(fill="both", expand=True)
+        self._fit(self._size())
+        if focus:
+            self.controls[focus].focus_set()
+
+    def _size(self):
+        share = self.SHARE_OF_MAIN_WINDOW
+        return tuple(round(side * share) for side in self.app.initial_size)
+
+    def _label(self, value, text):
+        if value == "system":
+            text = f"System   \u00b7   {self.app.system_mode.title()}"
+        return f"{text}\n{THEME_NOTES[value]}"
+
+    def _populate(self):
+        app, px = self.app, self.theme.px
+        self.controls = {}
         row = self.button_row()
         row.pack_configure(side="bottom")
-        close = self.button(row, "Close", "Primary", self.close)
-        ttk.Button(row, text="Keyboard shortcuts", style="DialogSecondary.TButton",
-                   command=app.show_shortcuts).pack(side="left")
+        self.controls["close"] = self.button(row, "Close", "Primary", self.close)
+        shortcuts = ttk.Button(row, text="Keyboard shortcuts", style="DialogSecondary.TButton",
+                               command=app.show_shortcuts)
+        shortcuts.pack(side="left")
+        self.controls["shortcuts"] = shortcuts
 
         self._heading("Appearance", "Choose how Hosts Manager looks.")
         options = ttk.Frame(self.body, style="Surface.TFrame")
         options.pack(fill="x")
         options.columnconfigure((0, 1), weight=1, uniform="option")
-        chosen = None
-        for index, (text, value) in enumerate(theme_choices):
-            if value == "system":
-                text = f"System   \u00b7   {app.system_mode.title()}"
+        for index, (text, value) in enumerate(self._choices):
             radio = ttk.Radiobutton(
-                options, text=f"{text}\n{THEME_NOTES[value]}", value=value,
+                options, text=self._label(value, text), value=value,
                 variable=app.theme_choice, style="Option.TRadiobutton", takefocus=True,
-                # Deferred because rebuilding destroys the button that is still being clicked.
+                # Deferred because restyling may replace the button that is still being clicked.
                 command=lambda value=value: app.root.after_idle(app.set_appearance, value),
             )
             column = index % 2
             radio.grid(row=index // 2, column=column, sticky="nsew", pady=px(5),
                        padx=(0, px(5)) if column == 0 else (px(5), 0))
-            if value == app.theme_choice.get():
-                chosen = radio
+            self.controls[value] = radio
 
         self._heading("Text size", "Makes text and controls larger across the app.")
         size = ttk.Frame(self.body, style="Surface.TFrame")
         size.pack(anchor="w")
-        for column, (text, step) in enumerate((("A\u2212", -1), ("A+", 1))):
-            ttk.Button(size, text=text, width=5, style="DialogSecondary.TButton",
-                       command=lambda step=step: app.root.after_idle(app.zoom, step)).grid(
-                row=0, column=column * 2)
-        ttk.Label(size, text=f"Text {app.settings.zoom}%", style="Body.TLabel",
-                  anchor="center", width=14).grid(row=0, column=1)
-
-        width, height = app.initial_size
-        share = self.SHARE_OF_MAIN_WINDOW
-        self.show(chosen or close, position, (round(width * share), round(height * share)))
+        for column, name, text, step in ((0, "smaller", "A\u2212", -1), (2, "bigger", "A+", 1)):
+            button = ttk.Button(
+                size, text=text, width=5, style="DialogSecondary.TButton",
+                command=lambda step=step: app.root.after_idle(app.zoom, step))
+            button.grid(row=0, column=column)
+            self.controls[name] = button
+        self.size_label = ttk.Label(size, text=f"Text {app.settings.zoom}%", style="Body.TLabel",
+                                    anchor="center", width=14)
+        self.size_label.grid(row=0, column=1)
 
     def _heading(self, text, note):
         ttk.Label(self.body, text=text, style="Field.TLabel").pack(

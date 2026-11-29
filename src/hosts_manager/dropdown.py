@@ -50,14 +50,29 @@ class DropdownList:
         self.scrollbar = ttk.Scrollbar(self.panel, command=self.canvas.yview,
                                        style="Slim.Vertical.TScrollbar", takefocus=False)
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        self.font = tkfont.Font(root=anchor, font=theme.body)
-        self.detail_font = tkfont.Font(root=anchor, font=theme.small)
+        # Built from family and size: copying a font description rounds the size down on some
+        # display densities.
+        self.font, self.detail_font = (
+            tkfont.Font(root=anchor, family=family, size=size)
+            for family, size in (theme.body, theme.small)
+        )
         self.canvas.bind("<Motion>", lambda event: self.highlight(self._row_at(event.y)))
         self.canvas.bind("<Button-1>", self._clicked)
         for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.canvas.bind(sequence, self._wheel)
         self._siblings = _registry(window)
         self._siblings.append(self)
+        # The panel belongs to the window, so it has to go when its control does.
+        anchor.bind("<Destroy>", lambda _event: self.panel.destroy(), add="+")
+
+    def retheme(self, theme):
+        self.hide()
+        self.theme = theme
+        colors = theme.colors
+        self.panel.configure(
+            background=colors["surface"], highlightbackground=colors["control"],
+            highlightcolor=colors["control"])
+        self.canvas.configure(background=colors["surface"])
 
     def is_open(self):
         return bool(self.rows)
@@ -228,6 +243,10 @@ class SelectButton:
         for text, value in self.choices:
             if value == self.variable.get():
                 self.button.configure(text=f"{text}  ")
+
+    def retheme(self, theme):
+        self.dropdown.retheme(theme)
+        self.button.configure(image=theme.chevron())
 
     def open(self):
         self.button.focus_set()

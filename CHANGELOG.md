@@ -6,6 +6,8 @@
 - The administrator helper writes only the system hosts file, never follows a symlink at the
   backup path, and replaces the file in one step
 - macOS ships as a `.pkg` installer
+- Changing theme or text size no longer flashes the window or moves the settings window, and
+  theme changes are much faster
 
 ## 1.0.0 (2026-11-29)
 

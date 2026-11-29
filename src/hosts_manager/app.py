@@ -102,7 +102,7 @@ class App:
         return bool(self.settings_dialog and self.settings_dialog.window.winfo_exists())
 
     def _follow_system(self):
-        # Rebuilding closes dialogs. Settings is reopened; anything else makes the change wait.
+        # Only the settings window can be restyled while open; other dialogs make the change wait.
         owner = self.settings_dialog.window if self._settings_open() else self.root
         blocking = [w for w in owner.winfo_children() if isinstance(w, tk.Toplevel)]
         if owner is not self.root:
@@ -112,7 +112,7 @@ class App:
             ]
         if self.settings.theme == "system" and not blocking:
             if self.theme.name != self.system_mode:
-                self._rebuild()
+                self._restyle()
 
     def _resolved(self, choice):
         return self.system_mode if choice == "system" else choice
@@ -135,32 +135,48 @@ class App:
             self.settings.save(theme, zoom)
         except OSError:
             failure = "The appearance setting could not be saved."
-        self._rebuild(failure)
+        self._restyle(failure)
 
-    def _rebuild(self, failure=None):
+    def _restyle(self, failure=None):
+        """Apply the current appearance to the open windows without closing any of them.
+
+        New colours only repaint the widgets. A new text size also changes spacing, so the
+        content is built again and swapped in within the same windows.
+        """
+        resized = self.theme.zoom != self.settings.zoom
         selected = self._selected()
         focused_table = self.root.focus_get() is self.tree
         self.theme_choice.set(self.settings.theme)
-        reopen = None
-        if self._settings_open():
-            window = self.settings_dialog.window
-            reopen = (window.winfo_x(), window.winfo_y()) if window.winfo_viewable() else ()
-        self.settings_dialog = None
-        self.family_select.dropdown.hide()
-        for child in self.root.winfo_children():
-            child.destroy()
         self._apply_theme()
-        self._build()
-        self._show(selected)
-        (self.tree if focused_table else self.search_field).focus_set()
+        if resized:
+            self._build()
+            self._show(selected)
+            (self.tree if focused_table else self.search_field).focus_set()
+        else:
+            self._repaint()
+        if self._settings_open():
+            self.settings_dialog.refresh(self.theme, resized)
+        else:
+            self.settings_dialog = None
         self._set_status(failure or self.status.get(), "error" if failure else self.tone)
-        if reopen is not None:
-            self.open_settings(reopen)
 
-    def open_settings(self, position=None):
+    def _repaint(self):
+        colors = self.theme.colors
+        for divider in self.dividers:
+            divider.configure(background=colors["border"])
+        self._colour_rows()
+        self.family_select.retheme(self.theme)
+
+    def _colour_rows(self):
+        colors = self.theme.colors
+        self.tree.tag_configure("stripe", background=colors["stripe"])
+        self.tree.tag_configure("plain", background=colors["surface"])
+        self.tree.tag_configure("blocked", foreground=colors["danger"])
+
+    def open_settings(self):
         if not self._settings_open():
             self.settings_dialog = dialogs.SettingsDialog(
-                self.theme, self.root, self, THEME_CHOICES, position)
+                self.theme, self.root, self, THEME_CHOICES)
         return self.settings_dialog
 
     def zoom(self, step):
@@ -229,17 +245,24 @@ class App:
     def _build(self):
         px = self.theme.px
         self.root.title("Hosts Manager")
+        previous = getattr(self, "view", None)
+        self.view = ttk.Frame(self.root)
         self.buttons = {}
         self.chips = {}
+        self.dividers = []
         self._fit_window()
         self._build_footer()
-        body = ttk.Frame(self.root, padding=(px(24), px(20), px(24), px(12)))
+        body = ttk.Frame(self.view, padding=(px(24), px(20), px(24), px(12)))
         body.pack(fill="both", expand=True)
         self._build_heading(body)
         self._build_search(body)
         self._build_filters(body)
         self._build_actions(body)
         self._build_table(body)
+        # Swapped only once complete, with no redraw between, so the window never shows empty.
+        if previous:
+            previous.destroy()
+        self.view.pack(fill="both", expand=True)
 
     def _button(self, parent, name, text, kind, command):
         button = ttk.Button(parent, text=text, style=f"{kind}.TButton", command=command)
@@ -247,8 +270,9 @@ class App:
         return button
 
     def _divider(self, parent, **pack):
-        tk.Frame(parent, height=1, width=1,
-                 background=self.theme.colors["border"]).pack(**pack)
+        divider = tk.Frame(parent, height=1, width=1, background=self.theme.colors["border"])
+        divider.pack(**pack)
+        self.dividers.append(divider)
 
     def _build_heading(self, body):
         px = self.theme.px
@@ -312,7 +336,7 @@ class App:
             side="right", padx=(0, px(8)))
 
     def _build_table(self, body):
-        px, colors = self.theme.px, self.theme.colors
+        px = self.theme.px
         card = ttk.Frame(body, style="Card.TFrame", padding=px(8))
         card.pack(fill="both", expand=True, pady=(px(12), 0))
         card.columnconfigure(0, weight=1)
@@ -328,9 +352,7 @@ class App:
         ):
             self.tree.heading(column, text=title, anchor="w")
             self.tree.column(column, width=px(width), minwidth=px(60), stretch=stretch)
-        self.tree.tag_configure("stripe", background=colors["stripe"])
-        self.tree.tag_configure("plain", background=colors["surface"])
-        self.tree.tag_configure("blocked", foreground=colors["danger"])
+        self._colour_rows()
         scrollbar = ttk.Scrollbar(card, command=self.tree.yview,
                                   style="Slim.Vertical.TScrollbar")
 
@@ -364,7 +386,7 @@ class App:
 
     def _build_footer(self):
         px = self.theme.px
-        footer = ttk.Frame(self.root)
+        footer = ttk.Frame(self.view)
         footer.pack(side="bottom", fill="x")
         self._divider(footer, fill="x")
         row = ttk.Frame(footer, padding=(px(16), px(7)))

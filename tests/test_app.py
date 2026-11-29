@@ -2,6 +2,7 @@ import sys
 import time
 import tkinter as tk
 import unittest
+from tkinter import ttk
 from unittest import mock
 
 from hosts_manager import app, system_ops
@@ -195,6 +196,19 @@ class AppTest(unittest.TestCase):
         self.assertEqual(
             panel.winfo_rootx() + panel.winfo_width(),
             button.winfo_rootx() + button.winfo_width())
+
+    def test_dropdown_text_is_as_large_as_the_rest_at_any_display_density(self):
+        for density in (96, 102, 110, 144):
+            with self.subTest(density=density):
+                self.root.tk.call("tk", "scaling", density / 72)
+                self.app.set_appearance(zoom=115)
+                self.app.set_appearance(zoom=100)
+                dropdown = self.app.family_select.dropdown
+                text = "IPv4 and IPv6 service.example.test"
+                for font, spec in ((dropdown.font, self.app.theme.body),
+                                   (dropdown.detail_font, self.app.theme.small)):
+                    expected = int(self.root.tk.call("font", "measure", spec, text))
+                    self.assertEqual(font.measure(text), expected)
 
     def test_short_list_is_only_as_tall_as_its_rows(self):
         self.many(2)
@@ -435,6 +449,72 @@ class AppTest(unittest.TestCase):
         dialog.close()
         self.follow("dark")
         self.assertEqual(self.app.theme.name, "dark")
+
+    def shown_settings(self):
+        dialog = self.app.open_settings()
+        self.root.update()
+        dialog.window.geometry("+200+150")
+        deadline = time.time() + 1
+        while time.time() < deadline:
+            self.root.update()
+            time.sleep(0.02)
+        return dialog, (dialog.window.winfo_rootx(), dialog.window.winfo_rooty())
+
+    def test_settings_window_never_moves_or_reopens(self):
+        dialog, position = self.shown_settings()
+        window = dialog.window
+        for change in ({"theme": "dark"}, {"theme": "light"}, {"zoom": 115}, {"zoom": 100},
+                       {"theme": "contrast"}):
+            with self.subTest(change=change):
+                self.app.set_appearance(**change)
+                self.root.update()
+                self.assertIs(self.app.settings_dialog.window, window)
+                self.assertEqual((window.winfo_rootx(), window.winfo_rooty()), position)
+
+    def test_theme_change_recolours_without_rebuilding(self):
+        self.app.set_appearance(theme="light")
+        tree, search, footer = self.app.tree, self.app.search_field, self.app.footer
+        settings = self.app.open_settings()
+        body = settings.body
+        self.app.set_appearance(theme="dark")
+        self.assertIs(self.app.tree, tree)
+        self.assertIs(self.app.search_field, search)
+        self.assertIs(self.app.footer, footer)
+        self.assertIs(settings.body, body)
+        dark = app.palette.PALETTES["dark"]
+        self.assertEqual(str(tree.tag_configure("plain", "background")), dark["surface"])
+        self.assertEqual(str(settings.window.cget("background")), dark["surface"])
+        self.assertEqual(str(self.root.cget("background")), dark["background"])
+        self.assertEqual(str(self.app.family_select.dropdown.canvas.cget("background")),
+                         dark["surface"])
+        self.assertEqual([str(d.cget("background")) for d in self.app.dividers],
+                         [dark["border"]])
+        settings.close()
+
+    def test_zoom_replaces_content_and_leaves_one_main_view(self):
+        old = self.app.view
+        self.app.set_appearance(zoom=130)
+        self.assertIsNot(self.app.view, old)
+        self.assertFalse(old.winfo_exists())
+        children = self.root.winfo_children()
+        self.assertEqual([w for w in children if isinstance(w, ttk.Frame)], [self.app.view])
+        panels = [w for w in children if type(w) is tk.Frame]
+        self.assertEqual(panels, [self.app.family_select.dropdown.panel])
+
+    def test_settings_keeps_keyboard_focus_on_the_pressed_control(self):
+        dialog, _ = self.shown_settings()
+        dialog.controls["bigger"].focus_force()
+        self.root.update()
+        self.app.zoom(1)
+        self.root.update()
+        self.assertIs(dialog.window.focus_get(), dialog.controls["bigger"])
+        self.assertIn("Text 115%", dialog.size_label.cget("text"))
+
+    def test_settings_shows_the_current_system_mode(self):
+        self.with_system("light")
+        dialog = self.app.open_settings()
+        self.follow("dark")
+        self.assertIn("Dark", dialog.controls["system"].cget("text"))
 
     def test_text_zoom_steps_and_stops_at_limits(self):
         start = self.app.theme.body[1]
