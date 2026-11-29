@@ -3,6 +3,7 @@
 Run this on the system being built for: PyInstaller cannot cross-compile.
 """
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -53,14 +54,24 @@ def windows(icons):
 def macos(icons):
     freeze("Hosts Manager", icons / "hosts-manager.icns",
            "--osx-bundle-identifier", "com.mdraselkhan.hostsmanager")
-    stage = WORK / "dmg"
+    stage = WORK / "pkg"
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     shutil.copytree(DIST / "Hosts Manager.app", stage / "Hosts Manager.app", symlinks=True)
-    (stage / "Applications").symlink_to("/Applications")
+    components = WORK / "component.plist"
+    run("pkgbuild", "--analyze", "--root", stage, components)
+    settings = plistlib.loads(components.read_bytes())
+    for component in settings:
+        # Otherwise the installer may update a copy found elsewhere instead of /Applications.
+        component["BundleIsRelocatable"] = False
+    components.write_bytes(plistlib.dumps(settings))
     machine = subprocess.check_output(["uname", "-m"], text=True).strip()
-    run("hdiutil", "create", "-volname", "Hosts Manager", "-srcfolder", stage, "-ov",
-        "-format", "UDZO", DIST / f"HostsManager-{VERSION}-{machine}.dmg")
+    # A package installs the app owned by the system, so user programs cannot edit the code
+    # that later runs as administrator.
+    run("pkgbuild", "--root", stage, "--component-plist", components,
+        "--identifier", "com.mdraselkhan.hostsmanager", "--version", VERSION,
+        "--install-location", "/Applications", "--ownership", "recommended",
+        DIST / f"HostsManager-{VERSION}-{machine}.pkg")
 
 
 if __name__ == "__main__":

@@ -44,5 +44,5 @@ jobs:
       - run: uv run --locked --group build python packaging/build_frozen.py
       - uses: actions/upload-artifact@v4
         with:
-          name: dmg-${{ matrix.runner }}
-          path: dist/*.dmg
+          name: pkg-${{ matrix.runner }}
+          path: dist/*.pkg

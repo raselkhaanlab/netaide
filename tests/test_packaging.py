@@ -1,5 +1,6 @@
 import configparser
 import importlib.util
+import plistlib
 import shutil
 import struct
 import subprocess
@@ -163,6 +164,39 @@ class ModuleEntryTest(unittest.TestCase):
             [sys.executable, "-m", "hosts_manager", "--version"],
             capture_output=True, text=True)
         self.assertEqual(result.stdout.strip(), f"Hosts Manager {__version__}")
+
+
+class MacInstallerTest(unittest.TestCase):
+    def test_builds_a_package_that_installs_owned_by_the_system(self):
+        builder = load(PACKAGING / "build_frozen.py")
+        commands = []
+
+        def record(*command):
+            command = [str(part) for part in command]
+            commands.append(command)
+            if "--analyze" in command:
+                Path(command[-1]).write_bytes(
+                    plistlib.dumps([{"BundleIsRelocatable": True}]))
+
+        with tempfile.TemporaryDirectory() as folder:
+            dist, work = Path(folder, "dist"), Path(folder, "build")
+            (dist / "Hosts Manager.app").mkdir(parents=True)
+            with mock.patch.multiple(builder, run=record, DIST=dist, WORK=work,
+                                     freeze=lambda *a: None), \
+                    mock.patch.object(builder.subprocess, "check_output", return_value="arm64\n"):
+                builder.macos(Path(folder))
+            plist = plistlib.loads((work / "component.plist").read_bytes())
+        build = commands[-1]
+        self.assertEqual(build[0], "pkgbuild")
+        self.assertEqual(build[build.index("--install-location") + 1], "/Applications")
+        self.assertEqual(build[build.index("--ownership") + 1], "recommended")
+        self.assertTrue(build[-1].endswith(f"HostsManager-{__version__}-arm64.pkg"))
+        self.assertFalse(plist[0]["BundleIsRelocatable"])
+
+    def test_workflow_uploads_the_package(self):
+        workflow = (ROOT / ".github/workflows/installers.yml").read_text(encoding="utf-8")
+        self.assertIn("dist/*.pkg", workflow)
+        self.assertNotIn("dmg", workflow)
 
 
 class WindowsInstallerTest(unittest.TestCase):
