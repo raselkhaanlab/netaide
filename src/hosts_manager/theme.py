@@ -269,6 +269,32 @@ class Theme:
         self.style.map(style, foreground=[("disabled", c["muted"])],
                        background=[("active", behind)])
 
+    def _tabs(self):
+        c, px = self.colors, self.px
+        behind, name = c["background"], "Tab.TRadiobutton"
+
+        def image(fill, ring=None, bar=False):
+            radius = px(8)
+            size = radius * 2 + px(8)
+            rows = [list(row) for row in rounded_pixels(
+                size, radius, fill, ring or fill, behind, px(2) if ring else 1)]
+            if bar:
+                for row in rows[-px(3):]:
+                    row[:] = [c["accent"]] * size
+            return self._photo(rows)
+
+        self._surface(
+            name, "Radiobutton", image(behind),
+            (("selected", "focus"), image(behind, c["focus"], bar=True)),
+            ("selected", image(behind, bar=True)),
+            ("focus", image(behind, c["focus"])),
+            ("active", image(c["hover"])),
+        )
+        self.style.configure(name, font=self.bold, foreground=c["muted"], background=behind,
+                             padding=(px(16), px(8)), anchor="center")
+        self.style.map(name, foreground=[("selected", c["text"]), ("active", c["text"])],
+                       background=[("active", behind)])
+
     def _configure(self):
         style, c, px = self.style, self.colors, self.px
         ring = px(2)
@@ -308,6 +334,11 @@ class Theme:
             self._button(f"{prefix}Select", behind, c["text"], c["surface"], c["control"],
                          c["hover"], c["hover"])
             style.configure(f"{prefix}Select.TButton", font=self.body, padding=(px(14), px(6)))
+
+        self._button("Footer", c["background"], c["text"], c["surface"], c["control"],
+                     c["hover"], c["hover"])
+        style.configure("Footer.TButton", font=self.small, padding=(px(12), px(3)))
+        self._tabs()
 
         for prefix, behind, font in (("", c["background"], self.fine),
                                      ("Dialog", c["surface"], self.body)):

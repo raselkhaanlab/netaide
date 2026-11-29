@@ -151,8 +151,8 @@ If Tkinter is missing:
 | Delete or unblock | select rows (Ctrl or Shift for several; Cmd on macOS) and choose the button |
 | Flush DNS | **Flush DNS** |
 | Re-read the file | **Reload** |
-| See where a domain points | **Check domain**, type a name or paste a URL, then **Resolve** |
-| Version and contact | **About**, in the footer or in Settings |
+| See where a domain points | **Domain tools** tab, type a name or paste a URL, then **Resolve** |
+| Version and contact | **About**, at the top or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
 address family adds the missing one. An identical entry is never added twice. If the host exists you
@@ -169,6 +169,7 @@ On macOS use Cmd in place of Ctrl.
 | Ctrl+B | Block a host |
 | Ctrl+F | Search |
 | Ctrl+L | Check a domain |
+| Ctrl+1, Ctrl+2 | Hosts tab, Domain tools tab |
 | Enter | Edit the selected row |
 | Delete | Delete or unblock the selection |
 | Ctrl+R, F5 | Reload the file |
@@ -179,7 +180,7 @@ On macOS use Cmd in place of Ctrl.
 
 ## How it works
 
-**Check domain** asks the operating system's own resolver, the same call other programs use, so the
+**Check domain**, on the Domain tools tab, asks the operating system's own resolver, the same call other programs use, so the
 hosts file and the system DNS cache apply. No external tool or web service is involved; looking up
 a name that is not in the hosts file sends a normal DNS query. A browser can get a different answer
 if it uses Secure DNS, its own cache or a proxy.
@@ -258,6 +259,7 @@ src/hosts_manager/
     resolver.py       domain lookup through the system resolver
     dnsinfo.py        which DNS server the system uses
     dialogs.py        add, edit, confirm and settings windows
+    panels.py         the Domain tools page
     dropdown.py       dropdown list and select button
     autocomplete.py   text field with suggestions
     theme.py          colours and widget styles

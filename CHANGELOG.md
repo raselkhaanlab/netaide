@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New layout with Hosts and Domain tools tabs; Flush DNS moves to the bottom bar
+
 - Check domain: see the addresses this computer resolves a name to, the DNS server and host
   name behind them, and an adjustable timeout
 

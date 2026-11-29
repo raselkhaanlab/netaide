@@ -14,11 +14,13 @@ from . import history as history_store
 from . import settings as settings_store
 from . import theme as palette
 from .dropdown import SelectButton
+from .panels import LookupPanel
 
 STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
 FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
 SYSTEM_CHECK_MS = 3000
 ROW_LIMIT = 1000
+PAGES = (("Hosts", "hosts"), ("Domain tools", "domain"))
 THEME_CHOICES = (("System", "system"), ("Light", "light"), ("Dark", "dark"),
                  ("High contrast", "contrast"))
 TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error": "danger"}
@@ -36,7 +38,9 @@ class App:
         self.checking = False
         self.settings_dialog = None
         self.about_dialog = None
-        self.lookup_dialog = None
+        self.lookup_record = None
+        self.domain_text = tk.StringVar(root)
+        self.page = tk.StringVar(root, "hosts")
         self.recent = recent or history_store.RecentNames()
         self.resolve = resolver.lookup
         self.dns_origin = dnsinfo.origin
@@ -63,6 +67,7 @@ class App:
         self._build()
         for variable in (self.query, self.family_filter, self.status_filter):
             variable.trace_add("write", lambda *_: self._show())
+        self.page.trace_add("write", lambda *_: self._show_page())
         self._bind_keys()
         self.reload()
         self.search_field.focus_set()
@@ -150,13 +155,17 @@ class App:
         """
         resized = self.theme.zoom != self.settings.zoom
         selected = self._selected()
+        on_domain = self.page.get() == "domain"
         focused_table = self.root.focus_get() is self.tree
         self.theme_choice.set(self.settings.theme)
         self._apply_theme()
         if resized:
             self._build()
             self._show(selected)
-            (self.tree if focused_table else self.search_field).focus_set()
+            if on_domain:
+                self.lookup.field.entry.focus_set()
+            else:
+                (self.tree if focused_table else self.search_field).focus_set()
         else:
             self._repaint()
         if self._settings_open():
@@ -171,6 +180,7 @@ class App:
             divider.configure(background=colors["border"])
         self._colour_rows()
         self.family_select.retheme(self.theme)
+        self.lookup.retheme(self.theme)
 
     def _colour_rows(self):
         colors = self.theme.colors
@@ -191,10 +201,22 @@ class App:
             self._set_status("Recent lookups could not be saved.", "error")
 
     def open_lookup(self):
-        if self.lookup_dialog and self.lookup_dialog.window.winfo_exists():
-            return self.lookup_dialog
-        self.lookup_dialog = dialogs.LookupDialog(self.theme, self.root, self)
-        return self.lookup_dialog
+        self.page.set("domain")
+        self.lookup.field.entry.focus_set()
+        return self.lookup
+
+    def focus_search(self):
+        self.page.set("hosts")
+        self.search_field.focus_set()
+
+    def _show_page(self):
+        self.family_select.dropdown.hide()
+        self.lookup.close_dropdowns()
+        for name, page in self.pages.items():
+            if name == self.page.get():
+                page.pack(fill="both", expand=True)
+            else:
+                page.pack_forget()
 
     def open_about(self):
         if self.about_dialog and self.about_dialog.window.winfo_exists():
@@ -214,7 +236,9 @@ class App:
         modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
         self.modifier = "\u2318" if modifier == "Command" else "Ctrl+"
         actions = {
-            f"{modifier}-f": lambda: self.search_field.focus_set(),
+            f"{modifier}-f": self.focus_search,
+            f"{modifier}-Key-1": lambda: self.page.set("hosts"),
+            f"{modifier}-Key-2": self.open_lookup,
             f"{modifier}-n": self.add_dialog,
             f"{modifier}-b": self.block_dialog,
             f"{modifier}-r": self.reload,
@@ -249,6 +273,7 @@ class App:
         rows = (
             (f"{key}N", "Add an entry"), (f"{key}B", "Block a host"),
             (f"{key}F", "Search"), (f"{key}L", "Check what a domain resolves to"),
+            (f"{key}1  and  {key}2", "Switch tabs"),
             ("Enter", "Edit the selected row"),
             ("Delete", "Delete or unblock the selection"), (f"{key}R or F5", "Reload the file"),
             (f"{key}Shift+F", "Flush DNS"), (f"{key}+  and  {key}\u2212", "Change text size"),
@@ -263,8 +288,8 @@ class App:
         root, px = self.root, self.theme.px
         limit_w = root.winfo_screenwidth() - 80
         limit_h = root.winfo_screenheight() - 120
-        root.minsize(min(px(760), limit_w), min(px(580), limit_h))
-        self.initial_size = min(px(940), limit_w), min(px(660), limit_h)
+        root.minsize(min(px(760), limit_w), min(px(620), limit_h))
+        self.initial_size = min(px(960), limit_w), min(px(700), limit_h)
         width = max(root.winfo_width(), self.initial_size[0])
         height = max(root.winfo_height(), self.initial_size[1])
         root.geometry(f"{min(width, limit_w)}x{min(height, limit_h)}")
@@ -279,13 +304,18 @@ class App:
         self.dividers = []
         self._fit_window()
         self._build_footer()
-        body = ttk.Frame(self.view, padding=(px(24), px(20), px(24), px(12)))
+        body = ttk.Frame(self.view, padding=(px(24), px(16), px(24), px(12)))
         body.pack(fill="both", expand=True)
         self._build_heading(body)
-        self._build_search(body)
-        self._build_filters(body)
-        self._build_actions(body)
-        self._build_table(body)
+        self._build_tabs(body)
+        self.pages = {name: ttk.Frame(body) for _title, name in PAGES}
+        hosts = self.pages["hosts"]
+        self._build_search(hosts)
+        self._build_filters(hosts)
+        self._build_actions(hosts)
+        self._build_table(hosts)
+        self.lookup = LookupPanel(self.theme, self.pages["domain"], self)
+        self.pages[self.page.get()].pack(fill="both", expand=True)
         # Swapped only once complete, with no redraw between, so the window never shows empty.
         if previous:
             previous.destroy()
@@ -305,14 +335,14 @@ class App:
         px = self.theme.px
         heading = ttk.Frame(body)
         heading.pack(fill="x")
-        self._button(heading, "Add", "+  Add entry", "Primary", self.add_dialog).pack(
-            side="right")
-        self._button(heading, "Block", "\u2298  Block host", "Danger", self.block_dialog).pack(
-            side="right", padx=(0, px(8)))
-        self._button(heading, "Check", "Check domain", "Secondary", self.open_lookup).pack(
-            side="right", padx=(0, px(8)))
+        self._button(heading, "About", "About", "Secondary", self.open_about).pack(side="right")
         self._button(heading, "Settings", "Settings", "Secondary", self.open_settings).pack(
             side="right", padx=(0, px(8)))
+        icon = Path(__file__).with_name("icon-64.png")
+        if icon.exists():
+            image = tk.PhotoImage(master=self.root, file=str(icon))
+            self._logo = image if self.theme.scale >= 1.5 else image.subsample(2)
+            ttk.Label(heading, image=self._logo).pack(side="left", padx=(0, px(12)))
         titles = ttk.Frame(heading)
         titles.pack(side="left")
         ttk.Label(titles, text="Hosts Manager", style="Title.TLabel").pack(anchor="w")
@@ -321,11 +351,25 @@ class App:
             path = "\u2026" + path[-39:]
         ttk.Label(titles, text=path, style="Muted.TLabel").pack(anchor="w")
 
+    def _build_tabs(self, body):
+        px = self.theme.px
+        bar = ttk.Frame(body)
+        bar.pack(fill="x", pady=(px(12), 0))
+        self.tabs = {}
+        for title, name in PAGES:
+            tab = ttk.Radiobutton(bar, text=title, value=name, variable=self.page,
+                                  style="Tab.TRadiobutton", takefocus=True)
+            tab.pack(side="left", padx=(0, px(4)))
+            self.tabs[name] = tab
+        self._divider(body, fill="x", pady=(0, px(4)))
+
     def _build_search(self, body):
         px = self.theme.px
         toolbar = ttk.Frame(body)
-        toolbar.pack(fill="x", pady=(px(16), 0))
-        self._button(toolbar, "Flush DNS", "Flush DNS", "Secondary", self.flush).pack(
+        toolbar.pack(fill="x", pady=(px(10), 0))
+        self._button(toolbar, "Add", "+  Add entry", "Primary", self.add_dialog).pack(
+            side="right", padx=(px(8), 0))
+        self._button(toolbar, "Block", "\u2298  Block host", "Danger", self.block_dialog).pack(
             side="right", padx=(px(8), 0))
         self._button(toolbar, "Reload", "Reload", "Secondary", self.reload).pack(
             side="right", padx=(px(8), 0))
@@ -420,9 +464,9 @@ class App:
         self._divider(footer, fill="x")
         row = ttk.Frame(footer, padding=(px(16), px(4)))
         row.pack(fill="x")
-        self._button(row, "About", "About", "Link", self.open_about).pack(side="right")
+        self._button(row, "Flush DNS", "Flush DNS", "Footer", self.flush).pack(side="right")
         self.footer = ttk.Label(row, text=f"Developed by {about.AUTHOR}", style="Fine.TLabel")
-        self.footer.pack(side="right", padx=(0, px(4)))
+        self.footer.pack(side="right", padx=(0, px(12)))
         self.dot = ttk.Label(row, text="\u25cf", style="Tone.TLabel")
         self.dot.pack(side="left", padx=(0, px(6)))
         ttk.Label(row, textvariable=self.status, style="Tone.TLabel").pack(side="left")
