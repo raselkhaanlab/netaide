@@ -63,10 +63,11 @@ class WindowIconTest(unittest.TestCase):
             self.assertTrue(path.exists())
         root.iconphoto.assert_called_once()
 
-    def test_bundled_icons_match_the_generator(self):
-        icons = load(PACKAGING / "make_icons.py")
+    def test_bundled_icons_match_the_installer_icons(self):
         for size in (64, 128):
-            self.assertEqual((PACKAGE / f"icon-{size}.png").read_bytes(), icons.png(size))
+            self.assertEqual(
+                (PACKAGE / f"icon-{size}.png").read_bytes(),
+                (PACKAGING / "icons" / f"hosts-manager-{size}.png").read_bytes())
 
     def test_macos_keeps_the_bundle_icon(self):
         root = mock.Mock()
@@ -82,8 +83,14 @@ class IconTest(unittest.TestCase):
         cls.out = Path(folder.name)
         load(PACKAGING / "make_icons.py").build(cls.out)
 
+    def test_every_size_comes_from_the_drawn_logo(self):
+        for size in (16, 32, 48, 64, 128, 256, 512):
+            self.assertEqual(
+                (self.out / f"hosts-manager-{size}.png").read_bytes(),
+                (PACKAGING / "icons" / f"hosts-manager-{size}.png").read_bytes())
+
     def test_png_sizes(self):
-        for size in (48, 128, 256, 512):
+        for size in (16, 32, 48, 64, 128, 256, 512):
             data = (self.out / f"hosts-manager-{size}.png").read_bytes()
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))

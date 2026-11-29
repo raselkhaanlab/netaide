@@ -22,4 +22,5 @@ what you expected and what happened. Remove private host names and addresses fir
 - New colours go into every palette in `theme.py`; the contrast tests must pass.
 - Every action must work from the keyboard.
 - Comment only what the code cannot say.
+- The logo is drawn by `packaging/render_icons.py`; commit the images it writes.
 - Use example addresses and `.test` host names in tests and screenshots.

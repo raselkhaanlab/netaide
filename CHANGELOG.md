@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New logo
+
 - About window with the version, developer contacts and license; smaller footer credit
 
 - New colours: emerald in light mode, yellow in dark and high contrast modes, with the focus
