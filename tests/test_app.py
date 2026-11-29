@@ -261,6 +261,8 @@ class AppTest(unittest.TestCase):
         self.many()
         for opener in (self.app.add_dialog, self.app.block_dialog):
             dialog = opener()
+            # Windows reports a new window's height only after it has handled its events.
+            self.root.update()
             field = dialog.host_field
             field.open("")
             top, height, _, _ = self.geometry(dialog, field)
@@ -287,6 +289,7 @@ class AppTest(unittest.TestCase):
         with mock.patch.object(dropdown.DropdownList, "MAX_ROWS", 8):
             for opener in (self.app.add_dialog, self.app.block_dialog):
                 dialog = opener()
+                self.root.update()
                 field = dialog.host_field
                 field.open("")
                 top, height, _, _ = self.geometry(dialog, field)
