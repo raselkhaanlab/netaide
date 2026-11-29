@@ -182,6 +182,7 @@ class Theme:
         family = _font_family(root)
         self.body = (family, base)
         self.small = (family, base - 1)
+        self.fine = (family, base - 2)
         self.bold = (family, base, "bold")
         self.heading = (family, base + 3, "bold")
         self.title = (family, base + 7, "bold")
@@ -307,6 +308,20 @@ class Theme:
                      c["hover"], c["hover"])
         style.configure("Select.TButton", font=self.body, padding=(px(14), px(6)))
 
+        for prefix, behind, font in (("", c["background"], self.fine),
+                                     ("Dialog", c["surface"], self.body)):
+            name = f"{prefix}Link.TButton"
+            self._surface(
+                name, "Button",
+                self._image(behind, behind, behind),
+                ("pressed", self._image(c["hover"], c["hover"], behind)),
+                ("focus", self._image(behind, c["focus"], behind, width=ring)),
+                ("active", self._image(c["hover"], c["hover"], behind)),
+            )
+            style.configure(name, font=(*font, "underline"), foreground=c["accent"],
+                            background=behind, padding=(px(6), px(2)), anchor="w")
+            style.map(name, background=[("active", behind)])
+
         for name, behind in (("Search", c["background"]), ("Combo", c["surface"])):
             full = f"{name}.TEntry"
             self._surface(
@@ -337,6 +352,7 @@ class Theme:
         labels = {
             "Title": (self.title, c["text"], c["background"]),
             "Muted": (self.small, c["muted"], c["background"]),
+            "Fine": (self.fine, c["muted"], c["background"]),
             "Tone": (self.body, c["text"], c["background"]),
             "Heading": (self.heading, c["text"], c["surface"]),
             "Field": (self.bold, c["text"], c["surface"]),

@@ -5,7 +5,7 @@ import unittest
 from tkinter import ttk
 from unittest import mock
 
-from hosts_manager import app, system_ops
+from hosts_manager import about, app, system_ops
 
 
 class FakeSystem:
@@ -865,11 +865,90 @@ class AppTest(unittest.TestCase):
         self.wait()
         self.assertEqual(self.app.tone, "error")
 
-    def test_footer_credits_author(self):
-        self.assertEqual(
-            self.app.footer.cget("text"),
-            "Developed by Md Rasel Khan  \u00b7  mdraselkhanparla@gmail.com",
-        )
+    def test_footer_credit_is_small_and_links_to_about(self):
+        self.assertEqual(self.app.footer.cget("text"), "Developed by Md Rasel Khan")
+        self.assertEqual(str(self.app.footer.cget("style")), "Fine.TLabel")
+        self.assertLess(self.app.theme.fine[1], self.app.theme.small[1])
+        self.assertEqual(self.app.buttons["About"].cget("text"), "About")
+        self.app.buttons["About"].invoke()
+        self.assertTrue(self.app.about_dialog.window.winfo_exists())
+        self.app.about_dialog.close()
+
+    def about_texts(self, widget):
+        for child in widget.winfo_children():
+            if "text" in child.keys():
+                yield str(child.cget("text"))
+            yield from self.about_texts(child)
+
+    def test_about_shows_app_and_developer(self):
+        dialog = self.app.open_about()
+        shown = " | ".join(self.about_texts(dialog.window))
+        for expected in ("Hosts Manager", f"Version {about.VERSION}", "Md Rasel Khan",
+                         "mdraselkhanparla@gmail.com", "github.com/raselkhaanlab",
+                         "github.com/raselkhaanlab/hosts-manager", "MIT License"):
+            self.assertIn(expected, shown)
+        dialog.close()
+
+    def test_about_links_open_the_right_addresses(self):
+        opened = []
+        self.app.open_address = lambda address: opened.append(address) or True
+        dialog = self.app.open_about()
+        for name in ("email", "github", "source", "issues"):
+            dialog.links[name].invoke()
+            self.wait_for(lambda: len(opened) and opened[-1])
+        deadline = time.time() + 5
+        while len(opened) < 4 and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertEqual(sorted(opened), sorted([
+            "mailto:mdraselkhanparla@gmail.com",
+            "https://github.com/raselkhaanlab",
+            "https://github.com/raselkhaanlab/hosts-manager",
+            "https://github.com/raselkhaanlab/hosts-manager/issues",
+        ]))
+        dialog.close()
+
+    def wait_for(self, condition):
+        deadline = time.time() + 5
+        while not condition() and time.time() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertTrue(condition())
+
+    def test_about_copies_the_address_when_it_cannot_be_opened(self):
+        self.app.open_address = lambda address: False
+        dialog = self.app.open_about()
+        dialog.links["github"].invoke()
+        self.wait_for(lambda: dialog.note.get())
+        self.assertIn("copied", dialog.note.get())
+        self.assertEqual(self.root.clipboard_get(), "https://github.com/raselkhaanlab")
+        dialog.close()
+
+    def test_about_copy_email(self):
+        dialog = self.app.open_about()
+        dialog.copy_email.invoke()
+        self.assertEqual(self.root.clipboard_get(), "mdraselkhanparla@gmail.com")
+        self.assertIn("copied", dialog.note.get())
+        dialog.close()
+
+    def test_about_shows_linkedin_only_when_set(self):
+        with mock.patch.object(about, "LINKEDIN", ""):
+            dialog = self.app.open_about()
+            self.assertNotIn("linkedin", dialog.links)
+            dialog.close()
+        with mock.patch.object(about, "LINKEDIN", "https://www.linkedin.com/in/example"):
+            dialog = self.app.open_about()
+            self.assertEqual(dialog.links["linkedin"].cget("text"), "linkedin.com/in/example")
+            dialog.close()
+
+    def test_about_opens_once_and_from_settings(self):
+        settings = self.app.open_settings()
+        settings.controls["about"].invoke()
+        first = self.app.about_dialog
+        self.assertIs(self.app.open_about(), first)
+        self.assertIs(first.window.master, settings.window)
+        first.close()
+        settings.close()
 
     def test_mouse_click_selects_suggestion(self):
         self.app.history.record([("add", "10.9.9.9", "db.test"), ("add", "10.8.8.8", "mail.test")])

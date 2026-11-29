@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import threading
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 
+from . import about
 from .autocomplete import SuggestField
 from .hosts_core import BLOCK_ADDRESSES, family, is_blocked
 
@@ -249,6 +252,10 @@ class SettingsDialog(Dialog):
                                command=app.show_shortcuts)
         shortcuts.pack(side="left")
         self.controls["shortcuts"] = shortcuts
+        about_button = ttk.Button(row, text="About", style="DialogSecondary.TButton",
+                                  command=app.open_about)
+        about_button.pack(side="left", padx=(px(8), 0))
+        self.controls["about"] = about_button
 
         self._heading("Appearance", "Choose how Hosts Manager looks.")
         options = ttk.Frame(self.body, style="Surface.TFrame")
@@ -284,6 +291,101 @@ class SettingsDialog(Dialog):
             anchor="w", pady=(self.theme.px(22), self.theme.px(2)))
         ttk.Label(self.body, text=note, style="Hint.TLabel").pack(
             anchor="w", pady=(0, self.theme.px(8)))
+
+
+class AboutDialog(Dialog):
+    def __init__(self, theme, parent, open_address):
+        super().__init__(theme, parent, f"About {about.NAME}")
+        self._open_address = open_address
+        self.note = tk.StringVar(self.window)
+        self.links = {}
+        px = theme.px
+        for child in self.body.winfo_children():
+            child.destroy()
+
+        header = ttk.Frame(self.body, style="Surface.TFrame")
+        header.pack(fill="x")
+        icon = Path(__file__).with_name("icon-64.png")
+        if icon.exists():
+            self._icon = tk.PhotoImage(master=self.window, file=str(icon))
+            ttk.Label(header, image=self._icon, style="Body.TLabel").pack(
+                side="left", padx=(0, px(16)))
+        titles = ttk.Frame(header, style="Surface.TFrame")
+        titles.pack(side="left", fill="x")
+        ttk.Label(titles, text=about.NAME, style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(titles, text=f"Version {about.VERSION}", style="Hint.TLabel").pack(anchor="w")
+        ttk.Label(self.body, text=about.SUMMARY, style="Body.TLabel", justify="left",
+                  wraplength=px(420)).pack(anchor="w", pady=(px(14), 0))
+
+        self._divider()
+        ttk.Label(self.body, text="Developer", style="Hint.TLabel").pack(anchor="w")
+        ttk.Label(self.body, text=about.AUTHOR, style="Field.TLabel").pack(
+            anchor="w", pady=(0, px(8)))
+        table = ttk.Frame(self.body, style="Surface.TFrame")
+        table.pack(fill="x")
+        rows = [
+            ("email", "Email", about.EMAIL, f"mailto:{about.EMAIL}"),
+            ("github", "GitHub", about.short(about.GITHUB), about.GITHUB),
+            ("linkedin", "LinkedIn", about.short(about.LINKEDIN), about.LINKEDIN),
+            ("source", "Source code", about.short(about.SOURCE), about.SOURCE),
+            ("issues", "Support", "Report a problem", about.ISSUES),
+        ]
+        for number, (name, label, text, address) in enumerate(r for r in rows if r[3]):
+            ttk.Label(table, text=label, style="Hint.TLabel").grid(
+                row=number, column=0, sticky="w", padx=(0, px(16)), pady=px(1))
+            link = ttk.Button(table, text=text, style="DialogLink.TButton",
+                              command=lambda address=address: self._visit(address))
+            link.grid(row=number, column=1, sticky="w")
+            self.links[name] = link
+            if name == "email":
+                self.copy_email = ttk.Button(
+                    table, text="Copy", style="DialogLink.TButton",
+                    command=lambda: self._copy(about.EMAIL, "Email address copied."))
+                self.copy_email.grid(row=number, column=2, sticky="w", padx=(px(8), 0))
+
+        ttk.Label(self.body, textvariable=self.note, style="Hint.TLabel",
+                  wraplength=px(420), justify="left").pack(anchor="w", pady=(px(8), 0))
+        self._divider()
+        row = ttk.Frame(self.body, style="Surface.TFrame")
+        row.pack(fill="x")
+        close = self.button(row, "Close", "Primary", self.close)
+        ttk.Label(row, text=f"\u00a9 {about.YEAR} {about.AUTHOR}  \u00b7  {about.LICENSE}",
+                  style="Hint.TLabel").pack(side="left")
+        self.show(close, (px(480), 0))
+
+    def _divider(self):
+        tk.Frame(self.body, height=1, background=self.theme.colors["border"]).pack(
+            fill="x", pady=self.theme.px(14))
+
+    def _copy(self, text, message):
+        self.window.clipboard_clear()
+        self.window.clipboard_append(text)
+        self.note.set(message)
+
+    def _visit(self, address):
+        self.note.set("")
+        outcome = []
+
+        def work():
+            try:
+                outcome.append(bool(self._open_address(address)))
+            except Exception:
+                outcome.append(False)
+
+        # Starting a browser can take a while, so it runs off the interface thread.
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+
+        def poll():
+            if not self.window.winfo_exists():
+                return
+            if worker.is_alive():
+                self.window.after(50, poll)
+            elif not outcome[0]:
+                self._copy(address.removeprefix("mailto:"),
+                           "Could not open it, so the address was copied.")
+
+        self.window.after(20, poll)
 
 
 class ShortcutsDialog(Dialog):

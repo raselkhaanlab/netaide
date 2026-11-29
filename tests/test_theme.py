@@ -105,7 +105,7 @@ class ContrastTest(unittest.TestCase):
             ("danger", "surface"), ("danger", "stripe"), ("danger", "selection"),
             ("danger", "danger_soft"), ("on_danger", "danger"),
             ("warning", "surface"), ("success", "background"), ("warning", "background"),
-            ("danger", "background"),
+            ("danger", "background"), ("accent", "background"), ("accent", "surface"),
         ]
         self.check(pairs, 4.5, theme.PALETTES)
 

@@ -67,6 +67,7 @@ macOS, open Privacy & Security and choose "Open Anyway".
 | Delete or unblock | select rows (Ctrl or Shift for several; Cmd on macOS) and choose the button |
 | Flush DNS | **Flush DNS** |
 | Re-read the file | **Reload** |
+| Version and contact | **About**, in the footer or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
 address family adds the missing one. An identical entry is never added twice. If the host exists you

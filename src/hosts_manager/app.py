@@ -4,19 +4,16 @@ import argparse
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import ttk
 
 from . import __version__ as VERSION
-from . import dialogs, hosts_core, privileged, system_ops
+from . import about, dialogs, hosts_core, privileged, system_ops
 from . import history as history_store
 from . import settings as settings_store
 from . import theme as palette
 from .dropdown import SelectButton
-
-AUTHOR = "Md Rasel Khan"
-AUTHOR_EMAIL = "mdraselkhanparla@gmail.com"
-
 
 STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
 FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
@@ -38,6 +35,8 @@ class App:
         self.system_mode = detect() or "light"
         self.checking = False
         self.settings_dialog = None
+        self.about_dialog = None
+        self.open_address = webbrowser.open
         self._timers = {}
         self._own_messages = messages is None
         self.messages = messages
@@ -178,6 +177,14 @@ class App:
             self.settings_dialog = dialogs.SettingsDialog(
                 self.theme, self.root, self, THEME_CHOICES)
         return self.settings_dialog
+
+    def open_about(self):
+        if self.about_dialog and self.about_dialog.window.winfo_exists():
+            return self.about_dialog
+        parent = self.settings_dialog.window if self._settings_open() else self.root
+        self.about_dialog = dialogs.AboutDialog(
+            self.theme, parent, lambda address: self.open_address(address))
+        return self.about_dialog
 
     def zoom(self, step):
         steps = settings_store.ZOOMS
@@ -389,11 +396,11 @@ class App:
         footer = ttk.Frame(self.view)
         footer.pack(side="bottom", fill="x")
         self._divider(footer, fill="x")
-        row = ttk.Frame(footer, padding=(px(16), px(7)))
+        row = ttk.Frame(footer, padding=(px(16), px(4)))
         row.pack(fill="x")
-        self.footer = ttk.Label(
-            row, text=f"Developed by {AUTHOR}  \u00b7  {AUTHOR_EMAIL}", style="Muted.TLabel")
-        self.footer.pack(side="right")
+        self._button(row, "About", "About", "Link", self.open_about).pack(side="right")
+        self.footer = ttk.Label(row, text=f"Developed by {about.AUTHOR}", style="Fine.TLabel")
+        self.footer.pack(side="right", padx=(0, px(4)))
         self.dot = ttk.Label(row, text="\u25cf", style="Tone.TLabel")
         self.dot.pack(side="left", padx=(0, px(6)))
         ttk.Label(row, textvariable=self.status, style="Tone.TLabel").pack(side="left")
