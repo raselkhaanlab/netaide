@@ -1,7 +1,7 @@
 [project]
 name = "hosts-manager"
 dynamic = ["version"]
-description = "Desktop app to manage the hosts file, test connections and free busy ports"
+description = "Desktop toolkit to manage and troubleshoot local networking for developers"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

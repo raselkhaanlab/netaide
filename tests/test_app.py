@@ -2154,7 +2154,7 @@ class AppTest(unittest.TestCase):
         shown = " | ".join(self.about_texts(dialog.window))
         for expected in ("Hosts Manager", f"Version {about.VERSION}", "Md Rasel Khan",
                          "mdraselkhanparla@gmail.com", "github.com/raselkhaanlab",
-                         "github.com/raselkhaanlab/hosts-manager", "MIT License"):
+                         "github.com/raselkhaanlab/netaide", "MIT License"):
             self.assertIn(expected, shown)
         dialog.close()
 
@@ -2172,8 +2172,8 @@ class AppTest(unittest.TestCase):
         self.assertEqual(sorted(opened), sorted([
             "mailto:mdraselkhanparla@gmail.com",
             "https://github.com/raselkhaanlab",
-            "https://github.com/raselkhaanlab/hosts-manager",
-            "https://github.com/raselkhaanlab/hosts-manager/issues",
+            "https://github.com/raselkhaanlab/netaide",
+            "https://github.com/raselkhaanlab/netaide/issues",
         ]))
         dialog.close()
 

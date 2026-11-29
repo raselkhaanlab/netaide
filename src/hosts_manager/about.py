@@ -5,15 +5,14 @@ from . import __version__
 VERSION = __version__
 NAME = "Hosts Manager"
 SUMMARY = (
-    "Edit and block hosts file entries, switch profiles such as dev and prod, check where a "
-    "domain points, test connections to servers, see which program holds a port and stop it, "
-    "and flush the DNS cache."
+    "A desktop toolkit that helps developers manage and troubleshoot local networking, from "
+    "host mappings and DNS to connections and ports."
 )
 AUTHOR = "Md Rasel Khan"
 EMAIL = "mdraselkhanparla@gmail.com"
 GITHUB = "https://github.com/raselkhaanlab"
 LINKEDIN = ""
-SOURCE = "https://github.com/raselkhaanlab/hosts-manager"
+SOURCE = "https://github.com/raselkhaanlab/netaide"
 ISSUES = SOURCE + "/issues"
 LICENSE = "MIT License"
 YEAR = 2026

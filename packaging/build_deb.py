@@ -23,7 +23,7 @@ Priority: optional
 Architecture: all
 Depends: python3 (>= 3.10), python3-tk, python3-psutil (>= 5.9), pkexec | policykit-1
 Maintainer: Md Rasel Khan <mdraselkhanparla@gmail.com>
-Description: Manage the hosts file, test connections and free busy ports
+Description: Manage and troubleshoot local networking
  Add, edit, block and search hosts, switch profiles of entries, check where
  a domain points, test server connections, flush the DNS cache, and see which
  program holds a port and stop it.
@@ -33,7 +33,7 @@ DESKTOP = """[Desktop Entry]
 Type=Application
 Name=Hosts Manager
 GenericName=Hosts File Editor
-Comment=Edit the hosts file, test connections and see which program uses a port
+Comment=Manage hosts, DNS, connections and ports
 Exec=hosts-manager
 Icon=hosts-manager
 Terminal=false

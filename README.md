@@ -2,10 +2,9 @@
 
 # Hosts Manager
 
-A desktop app to manage your hosts file: edit and block entries, switch profiles such as dev and
-prod, check where a domain points, test connections to servers, find which program holds a port
-and stop it, and flush the DNS cache. Linux, macOS and Windows. Written in Python with Tkinter;
-[psutil](https://github.com/giampaolo/psutil) is its only library beyond the standard one.
+A desktop toolkit that helps developers manage and troubleshoot local networking, from host
+mappings and DNS to connections and ports. For Linux, macOS and Windows. Written in Python with
+Tkinter; [psutil](https://github.com/giampaolo/psutil) is its only library beyond the standard one.
 
 ![Main window, light theme](docs/images/main-light.png)
 
@@ -29,26 +28,22 @@ and stop it, and flush the DNS cache. Linux, macOS and Windows. Written in Pytho
 
 ## Features
 
-- Add, edit and delete entries, with IPv4, IPv6 or both for one host
-- Block a host on `0.0.0.0` and `::`, and unblock both in one step
-- Search by part of an IP address or host name; filter by status and address type
-- Warnings and an override prompt when a host or address already exists
-- Check which IP address this computer resolves a domain to, and whether the hosts file, a block
-  or which DNS server answered, with a timeout you choose
-- Test a connection: open port, TLS version, certificate expiry and issuer, HTTP status and
-  redirect, with the time each step took
-- Profiles: keep sets such as dev, staging and prod and switch one into the hosts file
-- Ports: see which program listens on each TCP port, with its command and folder, and stop your
-  own processes when a port is "already in use"
-- Suggestions from the hosts you used before
-- DNS flush after every change, plus a manual button
-- Light, dark, high contrast and follow-the-system appearance
-- Full keyboard control and text size from 100% to 150%
+- **Hosts file:** add, edit, block, search and filter entries, with backups and DNS flush
+- **Domain tools:** see where a name points and who answered; test port, TLS, certificate and HTTP
+- **Profiles:** keep sets such as dev, staging and prod and switch one into the hosts file
+- **Ports:** find which program holds a port and stop it
+- Light, dark and high contrast appearance, adjustable text size and full keyboard control
+
+## Documentation
+
+- [Feature list](docs/FEATURES.md)
+- [User guide](docs/USER_GUIDE.md)
+- [Changelog](CHANGELOG.md)
 
 ## Installation
 
 Download the file for your system from the
-[Releases page](https://github.com/raselkhaanlab/hosts-manager/releases/latest). The installers
+[Releases page](https://github.com/raselkhaanlab/netaide/releases/latest). The installers
 need no separate Python on Windows or macOS.
 
 | System | File |
@@ -146,8 +141,8 @@ folder your own programs can change, so install a package for everyday use.
 You need [uv](https://docs.astral.sh/uv/) and a Python with Tkinter.
 
 ```bash
-git clone https://github.com/raselkhaanlab/hosts-manager.git
-cd hosts-manager
+git clone https://github.com/raselkhaanlab/netaide.git
+cd netaide
 uv run hosts-manager
 ```
 
@@ -158,153 +153,6 @@ If Tkinter is missing:
 | Ubuntu, Debian | `sudo apt install python3-tk` |
 | macOS | use the python.org installer, or `brew install python-tk` |
 | Windows | re-run the python.org installer and enable "tcl/tk" |
-
-## Usage
-
-| Task | How |
-|------|-----|
-| Add | **Add entry**, then an IPv4 address, an IPv6 address or both, and a host name |
-| Block | **Block host**, then the host name |
-| Edit | select a row and choose **Edit**, or double-click it |
-| Delete or unblock | select rows (Ctrl or Shift for several; Cmd on macOS) and choose the button |
-| Flush DNS | **Flush DNS** |
-| Re-read the file | **Reload** |
-| Switch a set of hosts | **Profiles** tab, **New profile**, then select it; select **None** to switch off |
-| See where a domain points | **Domain tools** tab, type a name or paste a URL, then **Resolve** |
-| Test the server | after resolving, pick a port and choose **Test connection** |
-| Test a server by IP alone | **Domain tools**, **By IP address**, then **Test connection** |
-| Try an address before mapping it | type the domain and the IP, **Test connection**, then **Add to hosts** |
-| Free a busy port | **Ports** tab, type the port number, select the row, **Stop process** |
-| See who holds an unknown port | **Ports** tab, **Show all (admin)** |
-| Version and contact | **About**, at the top or in Settings |
-
-While editing, clearing one address removes that line. Blocking a host that is blocked for one
-address family adds the missing one. An identical entry is never added twice. If the host exists you
-are asked to **Override** it; if the address exists you can **Replace** those lines, **Keep both**
-or cancel.
-
-### Keyboard shortcuts
-
-On macOS use Cmd in place of Ctrl.
-
-| Keys | Action |
-|------|--------|
-| Ctrl+N | Add an entry |
-| Ctrl+B | Block a host |
-| Ctrl+F | Search |
-| Ctrl+A | Select all text in a field |
-| Ctrl+L | Check a domain |
-| Ctrl+1 to Ctrl+4 | Hosts, Domain tools, Profiles and Ports tabs |
-| Enter | Edit the selected row |
-| Delete | Delete or unblock the selection |
-| Ctrl+R, F5 | Reload the file or the port list |
-| Ctrl+Shift+F | Flush DNS |
-| Ctrl+Plus, Ctrl+Minus, Ctrl+0 | Text size |
-| Ctrl+Comma | Settings |
-| F1 | Shortcut list |
-
-## How it works
-
-**By IP address** tests a server without a domain name. It shows the reverse DNS name, checks the
-certificate chain and expiry, and lists the names the certificate was issued for instead of matching
-one.
-
-**Test connection** connects to the address in the IP field and presents the domain name to it.
-Resolving fills in the first address and the field lists all of them. The port list can be searched
-by number or service name. With your own address nothing
-in the hosts file changes, so you can check a server before mapping the name to it; **Add to hosts**
-then opens the add form filled in. Ports 443 and 8443 check TCP, TLS, the certificate and HTTP; 80
-and 8080 check TCP and HTTP; other ports check TCP only. It sends one `HEAD /` request, does not
-follow redirects, and sends nothing over a connection whose certificate is not trusted. Blocked
-names are never contacted. Everything uses the Python standard library, and proxies are not used.
-
-**Check domain**, on the Domain tools tab, asks the operating system's own resolver, the same call other programs use, so the
-hosts file and the system DNS cache apply. No external tool or web service is involved; looking up
-a name that is not in the hosts file sends a normal DNS query. A browser can get a different answer
-if it uses Secure DNS, its own cache or a proxy.
-
-For answers from DNS it also shows the server in use, its host name and the network, read with the
-system's own tools: `resolvectl` on Linux, `scutil` on macOS and PowerShell on Windows. No system
-confirms which server produced a particular answer, so this is the server set up for that network.
-Linux also says whether the answer came from the cache. A lookup stops waiting after the timeout,
-5 seconds unless you choose another.
-
-| System | Hosts file | Permission prompt | DNS flush |
-|--------|------------|-------------------|-----------|
-| Linux | `/etc/hosts` | polkit (`pkexec`), for save and flush | `resolvectl flush-caches`, `nscd -i hosts`, `HUP` to `dnsmasq`; succeeds if any works |
-| macOS | `/etc/hosts` | system password dialog, for save and flush | `dscacheutil -flushcache` and `killall -HUP mDNSResponder` |
-| Windows | `%SystemRoot%\System32\drivers\etc\hosts` | UAC, for save only | `ipconfig /flushdns` |
-
-The window runs without elevated rights. Saving starts a small helper as administrator. It writes
-only the system hosts file, checks the new content against a hash, and replaces the file in one
-step.
-
-### Safety
-
-- The previous file is copied to `hosts.hosts-manager.bak`, next to the hosts file, before each
-  save. It holds one version.
-- A symbolic link in place of the backup is replaced, never written through.
-- Nothing is saved if the file changed since the app last read it.
-- Comments and blank lines are kept. A line you edit or delete from is re-spaced.
-
-### Your data
-
-History is stored per user, up to 5000 records, and never leaves your computer. Delete the files to
-reset the app.
-
-| System | Folder (`history.json`, `settings.json`, `lookups.json`, `profiles.json`) |
-|--------|--------|
-| Linux | `~/.local/share/hosts-manager/` |
-| macOS | `~/Library/Application Support/HostsManager/` |
-| Windows | `%APPDATA%\HostsManager\` |
-
-## Profiles
-
-A profile is a saved list of `IP name [name...]` lines. One can be active at a time. Switching it on
-adds a marked block to the hosts file:
-
-```
-# >>> Hosts Manager profile: dev
-10.0.0.5    api.shop.test
-# <<< Hosts Manager profile
-```
-
-A line of yours that names one of the same hosts is commented out with `# [Hosts Manager off]`,
-because the system would use it first; other names on that line keep working from inside the block.
-Switching to another profile or to **None** restores those lines exactly. `localhost` cannot be put
-in a profile. The active profile is read from the hosts file itself; changes made to the block by
-hand are reported, and damaged markers stop any switching until you fix them. Switch profiles off
-before uninstalling if you do not want the block to stay.
-
-## Ports
-
-The list shows TCP ports that programs are listening on. Processes you started can be stopped
-right away. **Show all (admin)** asks for your password once and reads the owner, command and folder
-of every listener, as they were at that moment; **Stop (admin)** asks again before it stops another
-user's process.
-
-The app first asks the process to end and offers **Force stop** if it does not; on Windows it ends
-at once. It checks that the process number still belongs to the same program, and it never stops
-parts of the operating system or itself.
-
-Without administrator rights the details of other users' and system processes are hidden. Linux
-lists those ports as **Unknown**, macOS leaves them out (search the number to see whether it is
-taken), and Windows may show them without details.
-
-Docker ports, containers and Linux system services are not ended as processes. The app shows the
-command to use instead, such as `docker stop` or `sudo systemctl stop`, with a button to copy it.
-A service manager may start a program again; the app tells you when the port is taken once more.
-
-## Limitations
-
-- Blocking covers the exact name, not its subdomains.
-- The table shows the first 1000 matching rows; search to reach the others.
-- Commented-out entries are not listed.
-- Browsers can keep their own DNS cache; restart the browser if it still uses an old address.
-- Windows security software may block changes to the hosts file.
-- Screen readers cannot read Tkinter windows.
-- Development and manual testing happen on Linux. Windows and macOS have had less testing; reports
-  are welcome.
 
 ## Development
 
@@ -352,7 +200,7 @@ src/hosts_manager/
     privileged.py     helper that runs as administrator
 tests/                pytest suite
 packaging/            installer builders, logo drawing and icons
-docs/                 screenshots and decision records
+docs/                 feature list, user guide, screenshots and decisions
 ```
 
 `privileged.py` is passed to Python as source text when it is elevated, so it must import only the
