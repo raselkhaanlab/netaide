@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import __version__ as VERSION
-from . import about, dialogs, dnsinfo, hosts_core, privileged, resolver, system_ops
+from . import about, dialogs, dnsinfo, hosts_core, privileged, probe, resolver, system_ops
 from . import history as history_store
 from . import settings as settings_store
 from . import theme as palette
@@ -40,12 +40,14 @@ class App:
         self.about_dialog = None
         self.lookup_record = None
         self.domain_text = tk.StringVar(root)
+        self.port_text = tk.StringVar(root, "443")
         self.page = tk.StringVar(root, "hosts")
         self.recent = recent or history_store.RecentNames()
         self.resolve = resolver.lookup
         self.dns_origin = dnsinfo.origin
         self.dns_servers = dnsinfo.servers
         self.dns_name = dnsinfo.host_name
+        self.probe = probe.check
         self.open_address = webbrowser.open
         self._timers = {}
         self._own_messages = messages is None
@@ -289,7 +291,7 @@ class App:
         limit_w = root.winfo_screenwidth() - 80
         limit_h = root.winfo_screenheight() - 120
         root.minsize(min(px(760), limit_w), min(px(620), limit_h))
-        self.initial_size = min(px(960), limit_w), min(px(700), limit_h)
+        self.initial_size = min(px(960), limit_w), min(px(750), limit_h)
         width = max(root.winfo_width(), self.initial_size[0])
         height = max(root.winfo_height(), self.initial_size[1])
         root.geometry(f"{min(width, limit_w)}x{min(height, limit_h)}")

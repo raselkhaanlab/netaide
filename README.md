@@ -23,6 +23,8 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
 - Warnings and an override prompt when a host or address already exists
 - Check which IP address this computer resolves a domain to, and whether the hosts file, a block
   or which DNS server answered, with a timeout you choose
+- Test a connection: open port, TLS version, certificate expiry and issuer, HTTP status and
+  redirect, with the time each step took
 - Suggestions from the hosts you used before
 - DNS flush after every change, plus a manual button
 - Light, dark, high contrast and follow-the-system appearance
@@ -152,6 +154,7 @@ If Tkinter is missing:
 | Flush DNS | **Flush DNS** |
 | Re-read the file | **Reload** |
 | See where a domain points | **Domain tools** tab, type a name or paste a URL, then **Resolve** |
+| Test the server | after resolving, pick a port and choose **Test connection** |
 | Version and contact | **About**, at the top or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
@@ -179,6 +182,12 @@ On macOS use Cmd in place of Ctrl.
 | F1 | Shortcut list |
 
 ## How it works
+
+**Test connection** connects to the first resolved address and presents the domain name to it. Ports
+443 and 8443 check TCP, TLS, the certificate and HTTP; 80 and 8080 check TCP and HTTP; other ports
+check TCP only. It sends one `HEAD /` request, does not follow redirects, and sends nothing over a
+connection whose certificate is not trusted. Blocked names are never contacted. Everything uses the
+Python standard library, and proxies are not used.
 
 **Check domain**, on the Domain tools tab, asks the operating system's own resolver, the same call other programs use, so the
 hosts file and the system DNS cache apply. No external tool or web service is involved; looking up
@@ -258,6 +267,8 @@ src/hosts_manager/
     about.py          name, version and developer details
     resolver.py       domain lookup through the system resolver
     dnsinfo.py        which DNS server the system uses
+    probe.py          port, TLS, certificate and HTTP checks
+    scrolling.py      scrolling page area
     dialogs.py        add, edit, confirm and settings windows
     panels.py         the Domain tools page
     dropdown.py       dropdown list and select button

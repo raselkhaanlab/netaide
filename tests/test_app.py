@@ -6,7 +6,7 @@ import unittest
 from tkinter import ttk
 from unittest import mock
 
-from hosts_manager import about, app, dnsinfo, resolver, system_ops
+from hosts_manager import about, app, dnsinfo, probe, resolver, system_ops
 
 
 class FakeSystem:
@@ -504,7 +504,8 @@ class AppTest(unittest.TestCase):
         children = self.root.winfo_children()
         self.assertEqual([w for w in children if isinstance(w, ttk.Frame)], [self.app.view])
         panels = [w for w in children if type(w) is tk.Frame]
-        current = (self.app.family_select, self.app.lookup.field, self.app.lookup.timeout_select)
+        lookup = self.app.lookup
+        current = (self.app.family_select, lookup.field, lookup.timeout_select, lookup.port_field)
         self.assertCountEqual(panels, [control.dropdown.panel for control in current])
 
     def test_settings_keeps_keyboard_focus_on_the_pressed_control(self):
@@ -1022,6 +1023,114 @@ class AppTest(unittest.TestCase):
         panel = self.app.open_lookup()
         self.assertEqual(self.app.page.get(), "domain")
         self.assertIs(self.app.open_lookup(), panel)
+
+    def report(self, value="Open", ok=True):
+        return probe.Report([probe.Row("TCP", value, ok)], {"TCP": 18})
+
+    def run_connection(self, panel):
+        panel.test_connection()
+        self.wait_for(lambda: not panel.testing)
+
+    def test_connection_test_needs_a_resolved_address(self):
+        panel = self.app.open_lookup()
+        self.assertTrue(panel.test_button.instate(["disabled"]))
+        panel = self.check("example.test", ["93.184.0.1"])
+        self.assertFalse(panel.test_button.instate(["disabled"]))
+        self.load("0.0.0.0 ads.test\n")
+        panel = self.check("ads.test", ["0.0.0.0"])
+        self.assertTrue(panel.test_button.instate(["disabled"]))
+
+    def test_connection_goes_to_the_first_address_with_the_name(self):
+        calls = []
+        self.app.probe = lambda *args: calls.append(args) or self.report()
+        panel = self.check("example.test", ["93.184.0.1", "2001:db8::1"])
+        self.run_connection(panel)
+        self.assertEqual(calls, [("example.test", "93.184.0.1", 443, 5)])
+        shown = " | ".join(self.about_texts(panel.connection_card))
+        for expected in ("93.184.0.1 : 443", "TCP", "Open", "18 ms"):
+            self.assertIn(expected, shown)
+        self.assertIn("DNS", panel.timing.get())
+        self.assertIn("TCP 18 ms", panel.timing.get())
+
+    def test_chosen_port_is_used_and_bad_port_explained(self):
+        calls = []
+        self.app.probe = lambda *args: calls.append(args) or self.report()
+        panel = self.check("example.test", ["93.184.0.1"])
+        panel.port.set("99999")
+        panel.test_connection()
+        self.assertIn("1 and 65535", panel.message.get())
+        panel.port.set("22")
+        self.run_connection(panel)
+        self.assertEqual([c[2] for c in calls], [22])
+        panel.port_field.open("")
+        self.assertIn("5432", panel.port_field.values())
+
+    def test_failed_row_is_marked(self):
+        self.app.probe = lambda *args: self.report("Closed (connection refused)", False)
+        panel = self.check("example.test", ["93.184.0.1"])
+        self.run_connection(panel)
+        self.assertIn("Error.TLabel", [str(label.cget("style")) for label in panel.marked])
+
+    def test_connection_stops_waiting_and_does_not_run_twice(self):
+        self.app.settings.timeout = 0.1
+        self.app.probe = self.hang()
+        panel = self.check("example.test", ["93.184.0.1"])
+        panel.test_connection()
+        panel.test_connection()
+        panel.resolve()
+        self.assertTrue(panel.resolve_button.instate(["disabled"]))
+        self.wait_for(lambda: not panel.testing)
+        self.assertIn("did not finish", panel.message.get())
+        self.assertFalse(panel.test_button.instate(["disabled"]))
+
+    def test_new_lookup_clears_old_connection_result_and_rebuild_keeps_it(self):
+        self.app.probe = lambda *args: self.report()
+        panel = self.check("example.test", ["93.184.0.1"])
+        self.run_connection(panel)
+        self.app.set_appearance(zoom=115)
+        panel = self.app.lookup
+        self.assertIn("Open", " | ".join(self.about_texts(panel.connection_card)))
+        self.assertIn("TCP 18 ms", panel.timing.get())
+        panel = self.check("other.test", ["93.184.0.2"])
+        self.assertEqual(list(self.about_texts(panel.connection_card)), [])
+        self.assertEqual(panel.timing.get(), "")
+
+    def test_domain_page_scrolls_when_the_window_is_short(self):
+        self.root.deiconify()
+        self.app.probe = lambda *args: probe.Report(
+            [probe.Row(f"Row {i}", "value", True) for i in range(12)], {"TCP": 1})
+        panel = self.check("example.test", ["93.184.0.1"])
+        self.run_connection(panel)
+        self.root.geometry("900x640")
+        self.settle_window()
+        self.assertTrue(panel.scroll.scrollable())
+        panel.scroll.canvas.yview_moveto(0)
+        panel.scroll.canvas.event_generate("<Button-5>", x=5, y=5)
+        self.root.update()
+        self.assertGreater(panel.scroll.canvas.yview()[0], 0)
+
+    def test_a_full_result_fits_the_default_window_without_gaps(self):
+        self.root.deiconify()
+        self.app.probe = lambda *args: probe.Report(
+            [probe.Row(label, "value") for label in
+             ("TCP", "TLS", "Certificate", "Issued by", "HTTP", "Redirects to")],
+            {"TCP": 1, "TLS": 2, "Server": 3})
+        panel = self.check("example.test", ["93.184.0.1", "2001:db8::1"])
+        self.settle_window()
+        self.assertEqual(panel.message.get(), "")
+        self.assertFalse(panel.message_label.winfo_manager())
+        self.assertFalse(panel.timing_label.winfo_manager())
+        self.run_connection(panel)
+        self.settle_window()
+        self.assertTrue(panel.timing_label.winfo_manager())
+        if self.root.winfo_screenheight() >= panel.theme.px(760) + 120:
+            self.assertFalse(panel.scroll.scrollable())
+
+    def settle_window(self):
+        end = time.time() + 0.6
+        while time.time() < end:
+            self.root.update()
+            time.sleep(0.02)
 
     def test_footer_has_small_credit_and_flush_while_about_is_in_the_header(self):
         self.assertEqual(self.app.footer.cget("text"), "Developed by Md Rasel Khan")

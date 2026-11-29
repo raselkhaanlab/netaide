@@ -7,11 +7,17 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from . import resolver
+from . import probe, resolver
 from . import settings as settings_store
 from .autocomplete import SuggestField
 from .dropdown import SelectButton
-from .hosts_core import HostsDocument, family
+from .hosts_core import HostsDocument, family, is_blocked
+from .scrolling import ScrollFrame
+
+
+def _timed(label):
+    """The timing that belongs beside a result row."""
+    return {"TCP": "TCP", "TLS": "TLS", "HTTP": "Server"}.get(label)
 
 
 class LookupPanel:
@@ -28,6 +34,10 @@ class LookupPanel:
         self.window = app.root
         self.busy = False
         self.detailing = False
+        self.testing = False
+        self.port = app.port_text
+        self.timing = tk.StringVar(app.root)
+        self.marked = []
         self.domain = app.domain_text
         self.headline = tk.StringVar(self.window)
         self.message = tk.StringVar(self.window)
@@ -39,11 +49,11 @@ class LookupPanel:
 
         card = ttk.Frame(parent, style="Card.TFrame", padding=px(8))
         card.pack(fill="both", expand=True)
-        self.body = ttk.Frame(card, style="Surface.TFrame", padding=(px(16), px(12)))
+        self.body = ttk.Frame(card, style="Surface.TFrame", padding=(px(16), px(10)))
         self.body.pack(fill="both", expand=True)
-        ttk.Label(self.body, text="Check domain", style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(self.body, text="See the IP address this computer uses for a domain.",
-                  style="Hint.TLabel").pack(anchor="w", pady=(px(2), px(12)))
+        ttk.Label(self.body, style="Hint.TLabel",
+                  text="See where a domain points on this computer, then test the connection."
+                  ).pack(anchor="w", pady=(0, px(8)))
         line = ttk.Frame(self.body, style="Surface.TFrame")
         line.pack(fill="x")
         self.resolve_button = ttk.Button(line, text="Resolve", style="DialogPrimary.TButton",
@@ -68,33 +78,75 @@ class LookupPanel:
                  "or a proxy.").pack(side="left")
         self.timeout_choice.trace_add("write", lambda *_: self._timeout_changed())
 
-        ttk.Label(self.body, textvariable=self.headline, style="Field.TLabel",
-                  wraplength=px(700), justify="left").pack(anchor="w", pady=(px(14), 0))
-        cards = ttk.Frame(self.body, style="Surface.TFrame")
+        self.scroll = ScrollFrame(theme, self.body)
+        self.scroll.frame.pack(fill="both", expand=True, pady=(px(8), 0))
+        content = self.scroll.content
+        headline = ttk.Label(content, textvariable=self.headline, style="Field.TLabel",
+                             wraplength=px(700), justify="left")
+        headline.pack(anchor="w")
+        self.message_label = ttk.Label(content, textvariable=self.message, style="Warning.TLabel",
+                                       wraplength=px(700), justify="left")
+        self._show_when_filled(self.message, self.message_label, after=headline)
+        cards = ttk.Frame(content, style="Surface.TFrame")
         cards.pack(fill="x")
         cards.columnconfigure((0, 1), weight=1, uniform="card")
         self.address_card = ttk.Frame(cards, style="Surface.TFrame")
         self.address_card.grid(row=0, column=0, sticky="nsew", padx=(0, px(6)))
         self.source_card = ttk.Frame(cards, style="Surface.TFrame")
         self.source_card.grid(row=0, column=1, sticky="nsew", padx=(px(6), 0))
-        ttk.Label(self.body, textvariable=self.message, style="Warning.TLabel",
-                  wraplength=px(700), justify="left").pack(anchor="w", pady=(px(8), 0))
+
+        tester = ttk.Frame(content, style="Surface.TFrame")
+        tester.pack(fill="x", pady=(px(10), 0))
+        ttk.Label(tester, text="Port", style="Field.TLabel").pack(side="left", padx=(0, px(8)))
+        self.port_field = SuggestField(theme, tester, self.port, self._ports)
+        self.port_field.entry.configure(width=10)
+        self.port_field.frame.pack(side="left")
+        self.port_field.entry.bind("<Return>", lambda _event: self.test_connection(), add="+")
+        self.test_button = ttk.Button(tester, text="Test connection",
+                                      style="DialogSecondary.TButton",
+                                      command=self.test_connection)
+        self.test_button.pack(side="left", padx=(px(8), 0))
+        self.connection_card = ttk.Frame(content, style="Surface.TFrame")
+        self.connection_card.pack(fill="x")
+        self.timing_label = ttk.Label(content, textvariable=self.timing, style="Hint.TLabel",
+                                      wraplength=px(700), justify="left")
+        self._show_when_filled(self.timing, self.timing_label, after=self.connection_card,
+                               pady=(px(6), 0))
 
         record = app.lookup_record
         if record and record.pop("pending", False):
             record["source"] = [(record["label"], "Resolve again to see the DNS server.", None)]
         self._render()
 
+    def _show_when_filled(self, variable, label, **place):
+        """Keep an empty line from taking space."""
+        def update(*_):
+            if not label.winfo_exists():
+                return
+            if variable.get():
+                label.pack(anchor="w", **place)
+            else:
+                label.pack_forget()
+
+        trace = variable.trace_add("write", update)
+        # The timing text outlives this panel, so its trace has to go with the label.
+        label.bind("<Destroy>", lambda _event: variable.trace_remove("write", trace), add="+")
+        update()
+
     def retheme(self, theme):
         self.theme = theme
         self.field.dropdown.retheme(theme)
         self.field.button.configure(image=theme.chevron())
         self.timeout_select.retheme(theme)
+        self.port_field.dropdown.retheme(theme)
+        self.port_field.button.configure(image=theme.chevron())
+        self.scroll.retheme(theme)
         self._render()
 
     def close_dropdowns(self):
         self.field.close()
         self.timeout_select.dropdown.hide()
+        self.port_field.close()
 
     def addresses(self):
         record = self.app.lookup_record
@@ -102,13 +154,15 @@ class LookupPanel:
 
     def _render(self):
         """Draw the stored result, or nothing when there is none."""
-        for card in (self.address_card, self.source_card):
+        for card in (self.address_card, self.source_card, self.connection_card):
             for child in card.winfo_children():
                 child.destroy()
             # An emptied frame keeps its old height unless it is told to shrink.
             card.configure(height=1)
-        self.copy_buttons, self.server_copy, self.boxes = [], None, []
+        self.copy_buttons, self.server_copy, self.boxes, self.marked = [], None, [], []
+        self.timing.set("")
         record = self.app.lookup_record
+        self._update_buttons()
         if not record:
             return
         self.headline.set(record["headline"])
@@ -122,24 +176,50 @@ class LookupPanel:
             self.copy_buttons = [b for b in buttons if b]
         buttons = self._fill(self.source_card, "Answered by", record["source"])
         self.server_copy = next((b for b in buttons if b), None)
+        connection = record.get("connection")
+        if connection:
+            self._fill_connection(*connection)
 
-    def _fill(self, card, title, rows):
+    def _fill_connection(self, address, port, report):
+        timings = report.timings
+        rows = [
+            (row.label, row.value,
+             None, row.ok, f"{timings[key]} ms" if (key := _timed(row.label)) in timings else "")
+            for row in report.rows
+        ]
+        self._fill(self.connection_card, f"Connection to {address} : {port}", rows,
+                   wrap=self.theme.px(480))
+        record = self.app.lookup_record
+        steps = ([("DNS", record["millis"])] if record.get("millis") is not None else [])
+        steps += list(timings.items())
+        if timings:
+            self.timing.set("Time:   " + "   |   ".join(f"{n} {ms} ms" for n, ms in steps))
+
+    def _fill(self, card, title, rows, wrap=None):
         colors, px = self.theme.colors, self.theme.px
         box = tk.Frame(card, background=colors["surface"], highlightthickness=1,
                        highlightbackground=colors["border"], highlightcolor=colors["border"],
                        padx=px(14), pady=px(10))
-        box.pack(fill="both", expand=True, pady=(px(10), 0))
+        box.pack(fill="both", expand=True, pady=(px(8), 0))
         self.boxes.append(box)
         ttk.Label(box, text=title, style="Field.TLabel").pack(anchor="w", pady=(0, px(4)))
         table = ttk.Frame(box, style="Surface.TFrame")
         table.pack(fill="x")
         table.columnconfigure(1, weight=1)
         buttons = []
-        for number, (label, value, copy) in enumerate(rows):
+        for number, (label, value, copy, *state) in enumerate(rows):
+            ok, note = state or (True, "")
             ttk.Label(table, text=label, style="Hint.TLabel").grid(
                 row=number, column=0, sticky="nw", padx=(0, px(12)), pady=px(1))
-            ttk.Label(table, text=value, style="Body.TLabel", wraplength=px(210),
-                      justify="left").grid(row=number, column=1, sticky="w", pady=px(1))
+            text = ttk.Label(table, text=value if ok else f"\u2298  {value}",
+                             style="Body.TLabel" if ok else "Error.TLabel",
+                             wraplength=wrap or px(210), justify="left")
+            text.grid(row=number, column=1, sticky="w", pady=px(1))
+            if not ok:
+                self.marked.append(text)
+            if note:
+                ttk.Label(table, text=note, style="Hint.TLabel").grid(
+                    row=number, column=2, sticky="ne")
             button = None
             if copy is not None:
                 button = ttk.Button(table, text="Copy", style="DialogLink.TButton",
@@ -200,8 +280,56 @@ class LookupPanel:
         except OSError:
             return HostsDocument("")
 
+    def _update_buttons(self):
+        record = self.app.lookup_record
+        reachable = bool(record) and any(not is_blocked(a) for a in record["addresses"])
+        working = self.busy or self.testing
+        self.resolve_button.state(["disabled" if working else "!disabled"])
+        self.test_button.state(["!disabled" if reachable and not working else "disabled"])
+
+    def _ports(self, query):
+        return [(str(port), name, None) for port, name in probe.PORTS
+                if query.strip() in str(port)]
+
+    def test_connection(self):
+        record = self.app.lookup_record
+        if self.busy or self.testing or not record:
+            return
+        self.port_field.close()
+        address = next((a for a in record["addresses"] if not is_blocked(a)), None)
+        if address is None:
+            return
+        try:
+            port = probe.parse_port(self.port.get())
+        except ValueError as error:
+            self.message.set(str(error))
+            return
+        record.pop("connection", None)
+        self._render()
+        host, timeout, run = record["host"], self.app.settings.timeout, self.app.probe
+        self.testing = True
+        self._update_buttons()
+        self.timing.set(f"Testing port {port}\u2026")
+
+        def task():
+            return run(host, address, port, timeout)
+
+        def done(report, error, finished):
+            self.testing = False
+            self.timing.set("")
+            if finished and not error:
+                record["connection"] = (address, port, report)
+                self._render()
+            else:
+                self.message.set(f"The connection test failed: {error}" if finished
+                                 else "The connection test did not finish in time.")
+                self._update_buttons()
+
+        # Connecting, securing and asking each get the chosen timeout.
+        self._background(task, timeout * 3 + 1, done)
+
     def resolve(self):
-        if self.busy or self.detailing:
+        if self.busy or self.detailing or self.testing:
             return
         self.field.close()
         self.app.lookup_record = None
@@ -214,7 +342,7 @@ class LookupPanel:
             self.message.set(str(error))
             return
         self.busy = True
-        self.resolve_button.state(["disabled"])
+        self._update_buttons()
         self.headline.set(f"Looking up {host}…")
         timeout = self.app.settings.timeout
         document = self._hosts_document()
@@ -230,8 +358,8 @@ class LookupPanel:
 
         def done(result, error, finished):
             self.busy = False
-            self.resolve_button.state(["!disabled"])
             self._report(host, document, result, error, finished, timeout)
+            self._update_buttons()
 
         self._background(task, timeout, done)
 
@@ -252,6 +380,8 @@ class LookupPanel:
             note = "The hosts file blocks this name, so the system returns no address."
         local = label in ("Hosts file", "Blocked")
         self.app.lookup_record = {
+            "host": host,
+            "millis": millis,
             "headline": host if millis is None else f"{host}   ·   {millis} ms",
             "note": note,
             "addresses": list(addresses),
