@@ -1,0 +1,25 @@
+# Contributing
+
+Bug reports and pull requests are welcome.
+
+## Reporting a bug
+
+Include your operating system and version, the app version (`hosts-manager --version`), the steps,
+what you expected and what happened. Remove private host names and addresses first.
+
+## Making a change
+
+1. Fork the repository and create a branch.
+2. Run `uv sync`.
+3. Write a test that fails, then make it pass.
+4. Run `uv run pytest` and `uv run ruff check .`.
+5. Open a pull request that says what changed, why, and which systems you tried it on.
+
+## Guidelines
+
+- No runtime dependencies beyond the Python standard library.
+- `privileged.py` runs as administrator. Keep it small and standard-library only.
+- New colours go into every palette in `theme.py`; the contrast tests must pass.
+- Every action must work from the keyboard.
+- Comment only what the code cannot say.
+- Use example addresses and `.test` host names in tests and screenshots.
