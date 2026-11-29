@@ -132,9 +132,18 @@ class EntryDialog(Dialog):
         self.window.bind("<Return>", lambda _event: self.save())
         self._changed()
         self.window.update_idletasks()
-        # Spare height under the last field lets its dropdown open downwards at full size.
-        size = theme.px(560), self.window.winfo_reqheight() + theme.px(150)
+        size = theme.px(560), self.window.winfo_reqheight() + self._room_for_suggestions()
         self.show((self.host_field if locked else self.ipv4_field).entry, size=size)
+
+    def _room_for_suggestions(self):
+        """Extra height so the last field's list opens downwards at full size."""
+        packed = self.body.pack_slaves()
+        below = packed[packed.index(self.host_field.frame) + 1:]
+        spare = sum(widget.winfo_reqheight() for widget in below)
+        dropdown = self.host_field.dropdown
+        # The list's rows and border, with the gap above and below it.
+        wanted = dropdown.MAX_ROWS * dropdown.row_height + 2 + 2 * self.theme.px(4)
+        return max(self.theme.px(150), wanted - spare)
 
     def _field(self, label, variable, fetch, on_choose=None, enabled=True):
         ttk.Label(self.body, text=label, style="Field.TLabel").pack(

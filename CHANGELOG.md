@@ -33,6 +33,7 @@
 
 ### Fixed
 
+- The add and block windows leave room for the whole suggestion list with any system font
 - Large hosts files stay responsive; the table shows the first 1000 matching rows
 - The administrator helper writes only the system hosts file, never follows a symlink at the
   backup path, and replaces the file in one step

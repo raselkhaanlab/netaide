@@ -6,7 +6,7 @@ import unittest
 from tkinter import ttk
 from unittest import mock
 
-from netaide import about, app, dnsinfo, ports, probe, profiles, resolver, system_ops
+from netaide import about, app, dnsinfo, dropdown, ports, probe, profiles, resolver, system_ops
 
 
 def descendants(widget):
@@ -280,6 +280,20 @@ class AppTest(unittest.TestCase):
         self.assertEqual(
             panel.winfo_rootx() + panel.winfo_width(),
             button.winfo_rootx() + button.winfo_width())
+
+    def test_dialog_keeps_room_for_the_whole_list_below_the_last_field(self):
+        self.many()
+        # A longer list stands in for a system whose smaller controls leave less spare height.
+        with mock.patch.object(dropdown.DropdownList, "MAX_ROWS", 8):
+            for opener in (self.app.add_dialog, self.app.block_dialog):
+                dialog = opener()
+                field = dialog.host_field
+                field.open("")
+                top, height, _, _ = self.geometry(dialog, field)
+                self.assertGreater(
+                    top, field.entry.winfo_rooty() - dialog.window.winfo_rooty())
+                self.assertGreaterEqual(height, 8 * field.dropdown.row_height)
+                dialog.close()
 
     def test_dropdown_text_is_as_large_as_the_rest_at_any_display_density(self):
         for density in (96, 102, 110, 144):
