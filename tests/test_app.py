@@ -280,9 +280,12 @@ class AppTest(unittest.TestCase):
                 dialog = self.app.open_settings()
                 self.root.update()
                 width, height = self.app.initial_size
+                share = round(width * 0.9), round(height * 0.9)
+                # Content wins over the share, for large fonts or a small screen.
+                needed = dialog.window.winfo_reqwidth(), dialog.window.winfo_reqheight()
                 self.assertEqual(
                     (dialog.window.winfo_width(), dialog.window.winfo_height()),
-                    (round(width * 0.9), round(height * 0.9)))
+                    tuple(map(max, share, needed)))
                 dialog.close()
 
     def test_settings_window_opens_once(self):
@@ -417,7 +420,8 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.app.settings.zoom, 100)
 
     def test_keyboard_shortcuts_are_bound(self):
-        modifier = "Control"
+        aqua = self.root.tk.call("tk", "windowingsystem") == "aqua"
+        modifier = "Command" if aqua else "Control"
         for key in ("f", "n", "b", "comma", "minus", "equal", "Key-0"):
             with self.subTest(key=key):
                 self.assertTrue(self.root.bind(f"<{modifier}-{key}>"))
