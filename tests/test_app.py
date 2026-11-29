@@ -504,9 +504,9 @@ class AppTest(unittest.TestCase):
         children = self.root.winfo_children()
         self.assertEqual([w for w in children if isinstance(w, ttk.Frame)], [self.app.view])
         panels = [w for w in children if type(w) is tk.Frame]
-        lookup = self.app.lookup
+        lookup, address = self.app.lookup, self.app.address
         current = (self.app.family_select, lookup.field, lookup.timeout_select, lookup.port_field,
-                   lookup.ip_field)
+                   lookup.ip_field, address.timeout_select, address.port_field, address.ip_field)
         self.assertCountEqual(panels, [control.dropdown.panel for control in current])
 
     def test_settings_keeps_keyboard_focus_on_the_pressed_control(self):
@@ -1362,6 +1362,121 @@ class AppTest(unittest.TestCase):
             with self.subTest(name):
                 self.select_all_works(getattr(dialog, name).entry)
         dialog.close()
+
+    def ip_mode(self, address="10.0.0.7", port="443"):
+        self.calls = []
+        self.app.probe = lambda *args: self.calls.append(args) or self.report()
+        self.app.open_lookup()
+        self.app.lookup_mode.set("ip")
+        panel = self.app.address
+        panel.ip.set(address)
+        panel.port.set(port)
+        return panel
+
+    def shown_modes(self):
+        return [name for name, frame in self.app.modes.items() if frame.winfo_manager()]
+
+    def test_domain_mode_is_default_and_switch_changes_the_view(self):
+        panel = self.app.open_lookup()
+        self.assertEqual(self.shown_modes(), ["domain"])
+        self.assertEqual(
+            [radio.cget("text") for radio in panel.mode_buttons.values()],
+            ["By domain", "By IP address"])
+        panel.mode_buttons["ip"].invoke()
+        self.assertEqual(self.shown_modes(), ["ip"])
+        self.app.address.mode_buttons["domain"].invoke()
+        self.assertEqual(self.shown_modes(), ["domain"])
+
+    def test_address_is_tested_on_its_own_with_its_reverse_name(self):
+        panel = self.ip_mode(" 10.0.0.7 ")
+        self.run_connection(panel)
+        self.assertEqual(self.calls, [(None, "10.0.0.7", 443, 5)])
+        shown = self.card_text(panel)
+        for expected in ("10.0.0.7 : 443", "Name (reverse DNS)", "dns.example.test", "Open",
+                         "18 ms"):
+            self.assertIn(expected, shown)
+        self.assertIn("TCP 18 ms", panel.timing.get())
+
+    def test_address_without_a_name_or_with_a_slow_one_still_reports(self):
+        self.app.dns_name = lambda address, timeout: ""
+        panel = self.ip_mode()
+        self.run_connection(panel)
+        self.assertIn("No host name", self.card_text(panel))
+        self.app.settings.timeout = 0.3
+        self.app.dns_name = self.hang()
+        self.run_connection(panel)
+        self.assertIn("No host name", self.card_text(panel))
+        self.assertIn("Open", self.card_text(panel))
+
+    def test_address_mode_explains_what_it_cannot_test(self):
+        for typed, words in (("shop.test", "By domain"), ("10.0.0", "not a valid IP"),
+                             ("0.0.0.0", "nothing to connect to")):
+            with self.subTest(typed=typed):
+                panel = self.ip_mode(typed)
+                panel.test_connection()
+                self.assertIn(words, panel.message.get())
+                self.assertEqual(self.calls, [])
+        panel.ip.set("")
+        self.assertTrue(panel.test_button.instate(["disabled"]))
+
+    def test_address_mode_leaves_the_domain_flow_untouched(self):
+        domain = self.check("example.test", ["93.184.0.1"])
+        panel = self.ip_mode("10.0.0.7", "22")
+        self.run_connection(panel)
+        self.app.lookup_mode.set("domain")
+        self.assertEqual((domain.ip.get(), domain.port.get()), ("93.184.0.1", "443"))
+        self.assertEqual(domain.addresses(), ["93.184.0.1"])
+        self.assertEqual(self.card_text(domain), "")
+
+    def test_address_result_and_mode_survive_a_rebuild(self):
+        panel = self.ip_mode()
+        self.run_connection(panel)
+        self.app.set_appearance(theme="dark")
+        self.app.set_appearance(zoom=115)
+        self.assertEqual(self.shown_modes(), ["ip"])
+        panel = self.app.address
+        self.assertEqual(panel.ip.get(), "10.0.0.7")
+        self.assertIn("10.0.0.7 : 443", self.card_text(panel))
+
+    def test_address_test_does_not_run_twice_and_stops_waiting(self):
+        self.app.settings.timeout = 0.1
+        panel = self.ip_mode()
+        self.app.probe = self.hang()
+        panel.test_connection()
+        panel.test_connection()
+        self.assertTrue(panel.test_button.instate(["disabled"]))
+        self.wait_for(lambda: not panel.testing)
+        self.assertIn("did not finish", panel.message.get())
+
+    def test_address_suggestions_and_port_search(self):
+        self.app.history.record([("add", "10.9.9.9", "db.test"), ("block", "0.0.0.0", "x.test")])
+        self.check("example.test", ["93.184.0.1"])
+        panel = self.ip_mode("")
+        panel.ip_field.open("")
+        self.assertEqual(panel.ip_field.values(), ["93.184.0.1", "10.9.9.9"])
+        panel.port.set("redis")
+        panel.port_field.typed()
+        self.assertEqual(panel.port_field.values(), ["6379"])
+
+    def test_timeout_choice_is_shared_by_both_modes(self):
+        panel = self.app.open_lookup()
+        panel.timeout_select.choose(2)
+        self.assertIn("10 s", self.app.address.timeout_select.button.cget("text"))
+
+    def test_lookup_shortcut_returns_to_domain_mode(self):
+        self.ip_mode()
+        self.app.open_lookup()
+        self.assertEqual(self.shown_modes(), ["domain"])
+
+    def test_keyboard_focus_follows_the_mode_switch(self):
+        self.root.deiconify()
+        panel = self.app.open_lookup()
+        self.root.update()
+        panel.mode_buttons["ip"].focus_force()
+        self.root.update()
+        panel.mode_buttons["ip"].event_generate("<Return>")
+        self.root.update()
+        self.assertIs(self.root.focus_get(), self.app.address.mode_buttons["ip"])
 
     def settle_window(self):
         end = time.time() + 0.6

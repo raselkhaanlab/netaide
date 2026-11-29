@@ -313,6 +313,8 @@ class Theme:
         for full, element, behind, idle, anchor, padding in (
             ("Segment.TRadiobutton", "Radiobutton", c["background"], c["control"], "center",
              (px(14), px(6))),
+            ("DialogSegment.TRadiobutton", "Radiobutton", c["surface"], c["control"], "center",
+             (px(14), px(5))),
             ("Option.TRadiobutton", "Radiobutton", c["surface"], c["border"], "w",
              (px(18), px(14))),
         ):

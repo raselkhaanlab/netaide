@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Test a server by IP address alone, with its reverse DNS name and certificate names
+
 - Search the port list by service name; wider port field and list
 - Ctrl+A (Cmd+A on macOS) selects all text in every field
 

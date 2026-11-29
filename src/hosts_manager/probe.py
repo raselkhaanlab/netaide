@@ -65,18 +65,30 @@ def _since(start):
     return round((time.monotonic() - start) * 1000)
 
 
-def _certificate(secured, now):
+def _names(certificate, shown=5):
+    """The names and addresses a certificate was issued for."""
+    names = [value for _kind, value in certificate.get("subjectAltName", ())]
+    if not names:
+        return "Not listed"
+    more = f" and {len(names) - shown} more" if len(names) > shown else ""
+    return ", ".join(names[:shown]) + more
+
+
+def _certificate(secured, now, named):
     certificate = secured.getpeercert()
     issuer = dict(item[0] for item in certificate.get("issuer", ()))
     left = int((ssl.cert_time_to_seconds(certificate["notAfter"]) - now()) // 86400)
     date = " ".join(certificate["notAfter"].split()[i] for i in (1, 0, 3))
-    text = f"Valid, {left} days left (until {date})"
+    text = f"{'Valid' if named else 'Trusted'}, {left} days left (until {date})"
     if left < RENEW_DAYS:
         text = f"{left} days left, renew soon (until {date})"
-    return [
+    rows = [
         Row("Certificate", text, left >= RENEW_DAYS),
         Row("Issued by", issuer.get("organizationName") or issuer.get("commonName") or "Unknown"),
     ]
+    if not named:
+        rows.append(Row("Issued for", _names(certificate)))
+    return rows
 
 
 def _http(connection, host, port, default_port):
@@ -95,7 +107,11 @@ def _http(connection, host, port, default_port):
 
 def check(host, address, port, timeout, kind=None, connect=socket.create_connection,
           context=None, now=time.time) -> Report:
-    """Connect to address as host: TCP, then TLS and HTTP when the port calls for them."""
+    """Connect to address: TCP, then TLS and HTTP when the port calls for them.
+
+    host is the name to present. With None the address is tested on its own: the certificate
+    chain is still verified, but no name is matched against it.
+    """
     if hosts_core.is_blocked(address):
         # Connecting to 0.0.0.0 would reach this computer, which is not what was asked.
         return Report([Row("TCP", "This name is blocked, so there is nothing to connect to.",
@@ -114,14 +130,20 @@ def check(host, address, port, timeout, kind=None, connect=socket.create_connect
         if kind == "https":
             started = time.monotonic()
             context = context or ssl.create_default_context()
+            if host is None:
+                # A certificate is normally issued for names, so only its chain is checked.
+                context.check_hostname = False
             connection = context.wrap_socket(connection, server_hostname=host)
             timings["TLS"] = _since(started)
             rows.append(Row("TLS", connection.version() or "Connected"))
-            rows += _certificate(connection, now)
+            rows += _certificate(connection, now, named=host is not None)
         if kind in ("https", "http"):
             step = "HTTP"
             started = time.monotonic()
-            rows += _http(connection, host, port, 443 if kind == "https" else 80)
+            name = host or address.split("%")[0]
+            if host is None and ":" in name:
+                name = f"[{name}]"
+            rows += _http(connection, name, port, 443 if kind == "https" else 80)
             timings["Server"] = _since(started)
     except ssl.SSLCertVerificationError as error:
         rows.append(Row("Certificate", f"Not trusted: {error.verify_message}", False))

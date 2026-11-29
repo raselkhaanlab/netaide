@@ -155,6 +155,7 @@ If Tkinter is missing:
 | Re-read the file | **Reload** |
 | See where a domain points | **Domain tools** tab, type a name or paste a URL, then **Resolve** |
 | Test the server | after resolving, pick a port and choose **Test connection** |
+| Test a server by IP alone | **Domain tools**, **By IP address**, then **Test connection** |
 | Try an address before mapping it | type the domain and the IP, **Test connection**, then **Add to hosts** |
 | Version and contact | **About**, at the top or in Settings |
 
@@ -184,6 +185,10 @@ On macOS use Cmd in place of Ctrl.
 | F1 | Shortcut list |
 
 ## How it works
+
+**By IP address** tests a server without a domain name. It shows the reverse DNS name, checks the
+certificate chain and expiry, and lists the names the certificate was issued for instead of matching
+one.
 
 **Test connection** connects to the address in the IP field and presents the domain name to it.
 Resolving fills in the first address and the field lists all of them. The port list can be searched

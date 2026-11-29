@@ -119,6 +119,23 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(rows(report)["Redirects to"].value, "https://example.test/new")
         self.assertEqual(len(Handler.seen), 1)
 
+    def test_ipv6_address_on_its_own_is_bracketed_in_the_host_header(self):
+        sent = []
+
+        class Fake:
+            def settimeout(self, value):
+                pass
+
+            def sendall(self, data):
+                sent.append(data)
+                raise OSError("stop here")
+
+            def close(self):
+                pass
+
+        probe.check(None, "2001:db8::5", 8080, 2, kind="http", connect=lambda *a, **k: Fake())
+        self.assertIn(b"Host: [2001:db8::5]:8080", b"".join(sent))
+
     def test_a_server_that_is_not_speaking_http(self):
         listener = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(listener.close)
@@ -184,6 +201,33 @@ class TlsTest(unittest.TestCase):
         self.assertIn("self", certificate.value.lower())
         self.assertNotIn("HTTP", rows(report))
         self.assertEqual(Handler.seen, [])
+
+    def test_address_on_its_own_trusts_the_chain_and_lists_the_names(self):
+        Handler.seen.clear()
+        port = self.server()
+        report = probe.check(
+            None, "127.0.0.1", port, 5, kind="https", context=self.trusting())
+        found = rows(report)
+        self.assertRegex(found["Certificate"].value, r"^Trusted, (29|30) days left")
+        self.assertTrue(found["Certificate"].ok)
+        self.assertEqual(found["Issued for"].value, "secure.test")
+        self.assertEqual(found["HTTP"].value, "200 OK")
+        self.assertEqual(Handler.seen, [("/", f"127.0.0.1:{port}")])
+
+    def test_address_on_its_own_still_rejects_an_untrusted_certificate(self):
+        Handler.seen.clear()
+        report = probe.check(None, "127.0.0.1", self.server(), 5, kind="https")
+        self.assertFalse(rows(report)["Certificate"].ok)
+        self.assertEqual(Handler.seen, [])
+
+    def test_long_list_of_names_is_shortened(self):
+        certificate = {
+            "subjectAltName": tuple(("DNS", f"n{i}.test") for i in range(9)),
+        }
+        self.assertEqual(
+            probe._names(certificate),
+            "n0.test, n1.test, n2.test, n3.test, n4.test and 4 more")
+        self.assertEqual(probe._names({}), "Not listed")
 
     def test_certificate_for_another_name(self):
         report = probe.check(

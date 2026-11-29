@@ -14,7 +14,7 @@ from . import history as history_store
 from . import settings as settings_store
 from . import theme as palette
 from .dropdown import SelectButton
-from .panels import LookupPanel
+from .panels import AddressPanel, LookupPanel
 
 STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
 FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
@@ -45,6 +45,10 @@ class App:
         self.filled_ip = ""
         self.connection_record = None
         self.last_dialog = None
+        self.lookup_mode = tk.StringVar(root, "domain")
+        self.address_text = tk.StringVar(root)
+        self.address_port = tk.StringVar(root, "443")
+        self.address_record = None
         self.page = tk.StringVar(root, "hosts")
         self.recent = recent or history_store.RecentNames()
         self.resolve = resolver.lookup
@@ -69,11 +73,13 @@ class App:
         self.family_filter = tk.StringVar(root, "all")
         self.status_filter = tk.StringVar(root, "all")
         self.theme_choice = tk.StringVar(root, self.settings.theme)
+        self.timeout_choice = tk.StringVar(root, str(self.settings.timeout))
         self._apply_theme()
         self._build()
         for variable in (self.query, self.family_filter, self.status_filter):
             variable.trace_add("write", lambda *_: self._show())
         self.page.trace_add("write", lambda *_: self._show_page())
+        self.lookup_mode.trace_add("write", lambda *_: self._show_mode())
         self._bind_keys()
         self.reload()
         self.search_field.focus_set()
@@ -169,7 +175,7 @@ class App:
             self._build()
             self._show(selected)
             if on_domain:
-                self.lookup.field.entry.focus_set()
+                self._focus_tool()
             else:
                 (self.tree if focused_table else self.search_field).focus_set()
         else:
@@ -187,6 +193,7 @@ class App:
         self._colour_rows()
         self.family_select.retheme(self.theme)
         self.lookup.retheme(self.theme)
+        self.address.retheme(self.theme)
 
     def _colour_rows(self):
         colors = self.theme.colors
@@ -208,8 +215,37 @@ class App:
 
     def open_lookup(self):
         self.page.set("domain")
+        self.lookup_mode.set("domain")
         self.lookup.field.entry.focus_set()
         return self.lookup
+
+    def open_tools(self):
+        self.page.set("domain")
+        self._focus_tool()
+
+    def _focus_tool(self):
+        if self.lookup_mode.get() == "ip":
+            self.address.ip_field.entry.focus_set()
+        else:
+            self.lookup.field.entry.focus_set()
+
+    def _show_mode(self):
+        mode = self.lookup_mode.get()
+        on_switch = any(
+            self.root.focus_get() is button
+            for panel in (self.lookup, self.address)
+            for button in panel.mode_buttons.values())
+        self.lookup.close_dropdowns()
+        self.address.close_dropdowns()
+        for name, frame in self.modes.items():
+            if name == mode:
+                frame.pack(fill="both", expand=True)
+            else:
+                frame.pack_forget()
+        if on_switch:
+            # The pressed button is now hidden, so focus moves to its twin in the new view.
+            panel = self.address if mode == "ip" else self.lookup
+            panel.mode_buttons[mode].focus_set()
 
     def focus_search(self):
         self.page.set("hosts")
@@ -218,6 +254,7 @@ class App:
     def _show_page(self):
         self.family_select.dropdown.hide()
         self.lookup.close_dropdowns()
+        self.address.close_dropdowns()
         for name, page in self.pages.items():
             if name == self.page.get():
                 page.pack(fill="both", expand=True)
@@ -244,7 +281,7 @@ class App:
         actions = {
             f"{modifier}-f": self.focus_search,
             f"{modifier}-Key-1": lambda: self.page.set("hosts"),
-            f"{modifier}-Key-2": self.open_lookup,
+            f"{modifier}-Key-2": self.open_tools,
             f"{modifier}-n": self.add_dialog,
             f"{modifier}-b": self.block_dialog,
             f"{modifier}-r": self.reload,
@@ -330,7 +367,10 @@ class App:
         self._build_filters(hosts)
         self._build_actions(hosts)
         self._build_table(hosts)
-        self.lookup = LookupPanel(self.theme, self.pages["domain"], self)
+        self.modes = {name: ttk.Frame(self.pages["domain"]) for name in ("domain", "ip")}
+        self.lookup = LookupPanel(self.theme, self.modes["domain"], self)
+        self.address = AddressPanel(self.theme, self.modes["ip"], self)
+        self.modes[self.lookup_mode.get()].pack(fill="both", expand=True)
         self.pages[self.page.get()].pack(fill="both", expand=True)
         # Swapped only once complete, with no redraw between, so the window never shows empty.
         if previous:
