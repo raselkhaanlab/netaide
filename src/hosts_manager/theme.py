@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import tkinter as tk
+from functools import lru_cache
+from math import hypot
 from tkinter import font as tkfont
 from tkinter import ttk
 
@@ -67,27 +69,56 @@ def _inside(x, y, size, inset, radius):
     return (x - near_x) ** 2 + (y - near_y) ** 2 <= radius ** 2
 
 
+def _signed_distance(x, y, size, radius):
+    """Distance to the edge of a rounded square: negative inside, positive outside."""
+    qx = abs(x - size / 2) - (size / 2 - radius)
+    qy = abs(y - size / 2) - (size / 2 - radius)
+    outside = hypot(max(qx, 0), max(qy, 0))
+    return outside + min(max(qx, qy), 0) - radius
+
+
+@lru_cache(maxsize=512)
 def rounded_pixels(size, radius, fill, border, background, width=1):
+    """Pixel rows of a smooth rounded square with a border.
+
+    Only pixels crossed by an edge are sampled, and one quarter is mirrored onto the rest, which
+    keeps theme changes quick.
+    """
     palette = [_channels(c) for c in (fill, border, background)]
-    rows = []
-    for row in range(size):
-        pixels = []
-        for column in range(size):
-            total = [0, 0, 0]
-            for sy in range(SAMPLES):
-                for sx in range(SAMPLES):
-                    x = column + (sx + 0.5) / SAMPLES
-                    y = row + (sy + 0.5) / SAMPLES
-                    if _inside(x, y, size, width, max(radius - width, 0)):
-                        colour = palette[0]
-                    elif _inside(x, y, size, 0, radius):
-                        colour = palette[1]
-                    else:
-                        colour = palette[2]
-                    total = [a + b for a, b in zip(total, colour, strict=True)]
-            pixels.append("#" + "".join(f"{round(v / SAMPLES ** 2):02x}" for v in total))
-        rows.append(pixels)
-    return rows
+    solid = [fill.lower(), border.lower(), background.lower()]
+    inner = max(radius - width, 0)
+    clear = 0.75
+
+    def sampled(column, row):
+        total = [0, 0, 0]
+        for sy in range(SAMPLES):
+            for sx in range(SAMPLES):
+                x = column + (sx + 0.5) / SAMPLES
+                y = row + (sy + 0.5) / SAMPLES
+                if _inside(x, y, size, width, inner):
+                    colour = palette[0]
+                elif _inside(x, y, size, 0, radius):
+                    colour = palette[1]
+                else:
+                    colour = palette[2]
+                total = [a + b for a, b in zip(total, colour, strict=True)]
+        return "#" + "".join(f"{round(v / SAMPLES ** 2):02x}" for v in total)
+
+    def pixel(column, row):
+        if radius >= width:
+            distance = _signed_distance(column + 0.5, row + 0.5, size, radius)
+            if distance < -width - clear:
+                return solid[0]
+            if distance > clear:
+                return solid[2]
+            if -width + clear < distance < -clear:
+                return solid[1]
+        return sampled(column, row)
+
+    half = (size + 1) // 2
+    quarter = [[pixel(column, row) for column in range(half)] for row in range(half)]
+    top = [tuple(line + line[: size - half][::-1]) for line in quarter]
+    return tuple(top + top[: size - half][::-1])
 
 
 def _distance(x, y, start, end):
@@ -132,6 +163,7 @@ class Theme:
     def __init__(self, root, name="light", zoom=100):
         self.root = root
         self.name = name
+        self.zoom = zoom
         self.colors = c = PALETTES[name]
         aqua = root.tk.call("tk", "windowingsystem") == "aqua"
         display = 1.0 if aqua else max(1.0, root.winfo_fpixels("1i") / 96)
