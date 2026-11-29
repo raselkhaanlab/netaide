@@ -40,6 +40,7 @@ packages = ["src/hosts_manager"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
+faulthandler_timeout = 60
 
 [tool.ruff]
 line-length = 100

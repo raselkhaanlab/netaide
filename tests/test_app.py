@@ -1,6 +1,7 @@
 import time
 import tkinter as tk
 import unittest
+from unittest import mock
 
 from hosts_manager import app, system_ops
 
@@ -287,6 +288,27 @@ class AppTest(unittest.TestCase):
                     (dialog.window.winfo_width(), dialog.window.winfo_height()),
                     tuple(map(max, share, needed)))
                 dialog.close()
+
+    def test_dialog_opens_without_waiting_for_a_visibility_event(self):
+        with mock.patch.object(
+                tk.Toplevel, "wait_visibility", side_effect=AssertionError("can block")):
+            dialog = self.app.add_dialog()
+        self.root.update()
+        self.assertTrue(dialog.window.winfo_viewable())
+        self.assertIs(dialog.window.grab_current(), dialog.window)
+        dialog.close()
+
+    def test_dialog_never_blocks_if_the_window_is_not_reported_visible(self):
+        with mock.patch.object(tk.Toplevel, "winfo_viewable", return_value=0), \
+                mock.patch.object(tk.Toplevel, "wait_visibility",
+                                  side_effect=AssertionError("can block")), \
+                mock.patch.object(tk.Toplevel, "grab_set",
+                                  side_effect=tk.TclError("grab failed")):
+            started = time.monotonic()
+            dialog = self.app.add_dialog()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(dialog.window.winfo_exists())
+        dialog.close()
 
     def test_settings_window_opens_once(self):
         first = self.app.open_settings()

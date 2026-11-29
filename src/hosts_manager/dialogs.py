@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -58,9 +59,20 @@ class Dialog:
             window.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         self._previous_grab = window.grab_current()
         window.deiconify()
-        window.wait_visibility()
-        window.grab_set()
+        self._await_window()
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass
         focus.focus_set()
+
+    def _await_window(self, limit=1.0):
+        # wait_visibility() can block forever on macOS when the event it waits for never arrives.
+        deadline = time.monotonic() + limit
+        self.window.update()
+        while not self.window.winfo_viewable() and time.monotonic() < deadline:
+            time.sleep(0.01)
+            self.window.update()
 
     def close(self):
         previous = self._previous_grab
