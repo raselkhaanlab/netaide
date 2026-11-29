@@ -25,6 +25,7 @@ Linux, macOS and Windows. Written in Python with Tkinter, with no runtime depend
   or which DNS server answered, with a timeout you choose
 - Test a connection: open port, TLS version, certificate expiry and issuer, HTTP status and
   redirect, with the time each step took
+- Profiles: keep sets such as dev, staging and prod and switch one into the hosts file
 - Suggestions from the hosts you used before
 - DNS flush after every change, plus a manual button
 - Light, dark, high contrast and follow-the-system appearance
@@ -153,6 +154,7 @@ If Tkinter is missing:
 | Delete or unblock | select rows (Ctrl or Shift for several; Cmd on macOS) and choose the button |
 | Flush DNS | **Flush DNS** |
 | Re-read the file | **Reload** |
+| Switch a set of hosts | **Profiles** tab, **New profile**, then select it; select **None** to switch off |
 | See where a domain points | **Domain tools** tab, type a name or paste a URL, then **Resolve** |
 | Test the server | after resolving, pick a port and choose **Test connection** |
 | Test a server by IP alone | **Domain tools**, **By IP address**, then **Test connection** |
@@ -175,7 +177,7 @@ On macOS use Cmd in place of Ctrl.
 | Ctrl+F | Search |
 | Ctrl+A | Select all text in a field |
 | Ctrl+L | Check a domain |
-| Ctrl+1, Ctrl+2 | Hosts tab, Domain tools tab |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Hosts, Domain tools and Profiles tabs |
 | Enter | Edit the selected row |
 | Delete | Delete or unblock the selection |
 | Ctrl+R, F5 | Reload the file |
@@ -233,11 +235,29 @@ step.
 History is stored per user, up to 5000 records, and never leaves your computer. Delete the files to
 reset the app.
 
-| System | Folder (`history.json`, `settings.json`, `lookups.json`) |
+| System | Folder (`history.json`, `settings.json`, `lookups.json`, `profiles.json`) |
 |--------|--------|
 | Linux | `~/.local/share/hosts-manager/` |
 | macOS | `~/Library/Application Support/HostsManager/` |
 | Windows | `%APPDATA%\HostsManager\` |
+
+## Profiles
+
+A profile is a saved list of `IP name [name...]` lines. One can be active at a time. Switching it on
+adds a marked block to the hosts file:
+
+```
+# >>> Hosts Manager profile: dev
+10.0.0.5    api.shop.test
+# <<< Hosts Manager profile
+```
+
+A line of yours that names one of the same hosts is commented out with `# [Hosts Manager off]`,
+because the system would use it first; other names on that line keep working from inside the block.
+Switching to another profile or to **None** restores those lines exactly. `localhost` cannot be put
+in a profile. The active profile is read from the hosts file itself; changes made to the block by
+hand are reported, and damaged markers stop any switching until you fix them. Switch profiles off
+before uninstalling if you do not want the block to stay.
 
 ## Limitations
 
@@ -281,6 +301,8 @@ src/hosts_manager/
     scrolling.py      scrolling page area
     dialogs.py        add, edit, confirm and settings windows
     panels.py         the Domain tools page
+    profile_panel.py  the Profiles page and editor
+    profiles.py       saved profiles and the block in the hosts file
     dropdown.py       dropdown list and select button
     autocomplete.py   text field with suggestions
     theme.py          colours and widget styles

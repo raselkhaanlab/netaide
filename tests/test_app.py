@@ -6,7 +6,13 @@ import unittest
 from tkinter import ttk
 from unittest import mock
 
-from hosts_manager import about, app, dnsinfo, probe, resolver, system_ops
+from hosts_manager import about, app, dnsinfo, probe, profiles, resolver, system_ops
+
+
+def descendants(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from descendants(child)
 
 
 class FakeSystem:
@@ -1478,6 +1484,285 @@ class AppTest(unittest.TestCase):
         self.root.update()
         self.assertIs(self.root.focus_get(), self.app.address.mode_buttons["ip"])
 
+    def with_profiles(self):
+        self.load("127.0.0.1 localhost\n10.9.9.9 api.shop.test\n1.1.1.1 other.test\n")
+        self.app.profiles.save("dev", "10.0.0.5 api.shop.test\n10.0.0.6 db.shop.test\n")
+        self.app.profiles.save("prod", "10.2.0.5 api.shop.test\n")
+        self.app.page.set("profiles")
+        self.app.profile_panel.refresh()
+        return self.app.profile_panel
+
+    def activate(self, name):
+        panel = self.app.profile_panel
+        panel.rows[name]["choose"].invoke()
+        self.wait()
+        return panel
+
+    def row_text(self, panel, name):
+        return " | ".join(self.about_texts(panel.rows[name]["frame"]))
+
+    def test_profiles_tab_lists_none_and_every_profile(self):
+        panel = self.with_profiles()
+        self.assertEqual(self.shown_pages(), ["profiles"])
+        self.assertEqual(list(panel.rows), [None, "dev", "prod"])
+        self.assertEqual(panel.choice.get(), "")
+        self.assertIn("2 entries", self.row_text(panel, "dev"))
+        self.assertIn("1 entry", self.row_text(panel, "prod"))
+
+    def test_activating_shows_what_changes_then_saves(self):
+        self.with_profiles()
+        panel = self.activate("dev")
+        question = self.messages.shown[-1]
+        for expected in ("dev", "10.9.9.9 api.shop.test", "turned off"):
+            self.assertIn(expected, question)
+        self.assertIn(profiles.BEGIN + " dev", self.system.content)
+        self.assertEqual(panel.choice.get(), "dev")
+        self.assertIn("Active", self.row_text(panel, "dev"))
+        self.assertIn("Profile: dev", self.app.profile_label.get())
+        self.assertIn("dev is active", self.app.status.get())
+        self.assertEqual(self.log(), [])
+
+    def test_declined_or_cancelled_switch_leaves_everything(self):
+        panel = self.with_profiles()
+        before = self.system.content
+        self.messages.answer = False
+        self.activate("dev")
+        self.assertEqual((self.system.content, panel.choice.get()), (before, ""))
+        self.messages.answer = True
+        self.system.error = system_ops.Cancelled("no")
+        self.activate("dev")
+        self.assertEqual((self.system.content, panel.choice.get()), (before, ""))
+
+    def test_none_restores_the_file(self):
+        self.with_profiles()
+        before = self.system.content
+        self.activate("dev")
+        self.activate("prod")
+        self.assertIn("10.2.0.5", self.system.content)
+        self.activate(None)
+        self.assertEqual(self.system.content, before)
+        self.assertIn("No profile", self.app.status.get())
+        self.assertEqual(self.app.profile_label.get(), "")
+
+    def test_profile_rows_are_marked_and_protected_on_the_hosts_tab(self):
+        self.with_profiles()
+        self.activate("dev")
+        self.app.page.set("hosts")
+        cells = {
+            self.app.tree.set(i, "host"): self.app.tree.set(i, "status")
+            for i in self.app.tree.get_children()}
+        self.assertIn("dev", cells["api.shop.test"])
+        self.assertNotIn("dev", cells["other.test"])
+        self.select("db.shop.test")
+        for name in ("Edit", "Delete"):
+            self.assertTrue(self.app.buttons[name].instate(["disabled"]))
+        before = self.system.content
+        self.app.delete_selected()
+        self.assertIsNone(self.app.edit_dialog())
+        self.wait()
+        self.assertEqual(self.system.content, before)
+
+    def test_adding_a_host_owned_by_the_profile_is_refused(self):
+        self.with_profiles()
+        self.activate("dev")
+        before = self.system.content
+        self.assertFalse(self.submit("5.5.5.5", "", "db.shop.test"))
+        self.assertIn("Profiles", self.messages.shown[-1])
+        self.assertEqual(self.system.content, before)
+        self.assertTrue(self.submit("5.5.5.5", "", "new.test"))
+
+    def test_new_profile_through_the_editor(self):
+        panel = self.with_profiles()
+        panel.new_button.invoke()
+        dialog = self.app.profile_dialog
+        dialog.name.set("staging")
+        dialog.set_text("10.1.0.5 api.shop.test\nbroken line")
+        dialog.save()
+        self.assertIn("Line 2", dialog.error.get())
+        dialog.set_text("10.1.0.5 api.shop.test")
+        before = self.system.content
+        dialog.save()
+        self.assertFalse(dialog.window.winfo_exists())
+        self.assertEqual(self.app.profiles.names(), ["dev", "prod", "staging"])
+        self.assertIn("staging", panel.rows)
+        self.assertEqual(self.system.content, before)
+
+    def test_editing_the_active_profile_applies_it(self):
+        panel = self.with_profiles()
+        self.activate("dev")
+        panel.rows["dev"]["edit"].invoke()
+        dialog = self.app.profile_dialog
+        self.assertIn("db.shop.test", dialog.get_text())
+        dialog.name.set("dev2")
+        dialog.set_text("10.0.0.77 api.shop.test")
+        dialog.save()
+        self.root.update_idletasks()
+        self.wait()
+        self.assertIn("10.0.0.77", self.system.content)
+        self.assertIn(profiles.BEGIN + " dev2", self.system.content)
+        self.assertEqual(panel.choice.get(), "dev2")
+
+    def test_declining_to_apply_an_edit_offers_both_versions(self):
+        panel = self.with_profiles()
+        self.activate("dev")
+        self.messages.answer = False
+        panel.rows["dev"]["edit"].invoke()
+        dialog = self.app.profile_dialog
+        dialog.set_text("10.0.0.77 api.shop.test")
+        dialog.save()
+        self.root.update_idletasks()
+        self.assertIn("10.0.0.5\t", self.system.content)
+        self.assertEqual(self.app.profiles.get("dev"), "10.0.0.77 api.shop.test\n")
+        self.assertIn("differ from the saved profile", panel.warning.get())
+        self.assertEqual(list(panel.actions), ["apply", "keep"])
+
+    def test_duplicate_and_delete(self):
+        panel = self.with_profiles()
+        panel.rows["prod"]["duplicate"].invoke()
+        self.assertIn("prod copy", panel.rows)
+        panel.rows["prod copy"]["delete"].invoke()
+        self.assertNotIn("prod copy", panel.rows)
+        self.messages.answer = False
+        panel.rows["prod"]["delete"].invoke()
+        self.assertIn("prod", panel.rows)
+
+    def test_deleting_the_active_profile_switches_it_off_first(self):
+        panel = self.with_profiles()
+        before = self.system.content
+        self.activate("dev")
+        self.system.error = system_ops.Cancelled("no")
+        panel.rows["dev"]["delete"].invoke()
+        self.wait()
+        self.assertIn("dev", panel.rows)
+        self.system.error = None
+        panel.rows["dev"]["delete"].invoke()
+        self.wait()
+        self.assertEqual(self.system.content, before)
+        self.assertNotIn("dev", panel.rows)
+
+    def test_outside_change_can_be_reapplied_or_kept(self):
+        panel = self.with_profiles()
+        self.activate("dev")
+        self.load(self.system.content.replace("10.0.0.5", "10.0.0.50"))
+        self.assertIn("Modified", self.row_text(panel, "dev"))
+        self.assertIn("differ", panel.warning.get())
+        panel.actions["apply"].invoke()
+        self.wait()
+        self.assertIn("10.0.0.5\t", self.system.content)
+        self.assertNotIn("apply", panel.actions)
+        self.load(self.system.content.replace("10.0.0.5\t", "10.0.0.50\t"))
+        panel.actions["keep"].invoke()
+        self.assertIn("10.0.0.50", self.app.profiles.get("dev"))
+        self.assertNotIn("keep", panel.actions)
+
+    def test_unknown_block_can_be_saved_or_removed(self):
+        panel = self.with_profiles()
+        self.activate("dev")
+        self.app.profiles.delete("dev")
+        panel.refresh()
+        self.assertIn("not saved", panel.warning.get())
+        panel.actions["keep"].invoke()
+        self.assertIn("dev", panel.rows)
+        self.app.profiles.delete("dev")
+        panel.refresh()
+        panel.actions["remove"].invoke()
+        self.wait()
+        self.assertNotIn(profiles.BEGIN, self.system.content)
+
+    def test_damaged_markers_and_leftover_lines_are_explained(self):
+        panel = self.with_profiles()
+        self.load(profiles.BEGIN + " dev\n1.1.1.1 a.test\n")
+        self.assertIn("damaged", panel.warning.get())
+        self.assertTrue(panel.rows["dev"]["choose"].instate(["disabled"]))
+        self.load(profiles.OFF + "10.9.9.9 a.test\n")
+        panel.actions["restore"].invoke()
+        self.wait()
+        self.assertEqual(self.system.content, "10.9.9.9 a.test\n")
+
+    def test_profile_controls_are_disabled_while_saving(self):
+        panel = self.with_profiles()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.system.save = lambda new, old: release.wait(5)
+        panel.rows["dev"]["choose"].invoke()
+        self.assertTrue(panel.rows["prod"]["choose"].instate(["disabled"]))
+        self.assertTrue(panel.new_button.instate(["disabled"]))
+        release.set()
+        self.wait()
+        self.assertFalse(panel.new_button.instate(["disabled"]))
+
+    def test_profiles_survive_new_theme_and_text_size(self):
+        self.with_profiles()
+        self.activate("dev")
+        self.app.set_appearance(theme="dark")
+        self.app.set_appearance(zoom=115)
+        self.assertEqual(self.shown_pages(), ["profiles"])
+        self.assertEqual(self.app.profile_panel.choice.get(), "dev")
+
+    def test_profile_rows_fit_the_smallest_window(self):
+        self.root.deiconify()
+        panel = self.with_profiles()
+        long = "a very long profile name for testing"
+        self.app.profiles.save(long, "10.3.0.5 api.shop.test\n")
+        panel.refresh()
+        self.activate(long)
+        self.load(self.system.content.replace("10.3.0.5", "10.3.0.50"))
+        self.root.geometry("{}x{}".format(*self.root.minsize()))
+        self.root.update()
+        self.assertTrue(panel.rows[long]["choose"].cget("text").endswith("\u2026"))
+        for name, row in panel.rows.items():
+            for widget in descendants(row["frame"]):
+                with self.subTest(name=name, widget=str(widget)):
+                    self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
+
+    def test_profile_editor_fields_look_like_the_other_inputs(self):
+        self.root.deiconify()
+        self.with_profiles().new_button.invoke()
+        dialog = self.app.profile_dialog
+        style = self.app.theme.style
+        for widget in (dialog.name_field, dialog.editor):
+            name = str(widget.cget("style"))
+            self.assertIn(f"{name}.surface", str(style.layout(name)))
+        dialog.text.focus_force()
+        self.root.update()
+        self.assertIn("focus", dialog.editor.state())
+        dialog.name_field.focus_force()
+        self.root.update()
+        self.assertNotIn("focus", dialog.editor.state())
+        dialog.close()
+
+    def test_profile_editor_scrollbar_shows_only_when_needed(self):
+        self.root.deiconify()
+        self.with_profiles().new_button.invoke()
+        dialog = self.app.profile_dialog
+        self.root.update()
+        self.assertEqual(dialog.scrollbar.winfo_manager(), "")
+        dialog.set_text("10.0.0.1 a.test\n" * 80)
+        self.root.update()
+        self.assertEqual(dialog.scrollbar.winfo_manager(), "pack")
+        dialog.set_text("")
+        self.root.update()
+        self.assertEqual(dialog.scrollbar.winfo_manager(), "")
+        dialog.close()
+
+    def test_select_all_and_tab_in_the_profile_editor(self):
+        self.root.deiconify()
+        self.with_profiles().new_button.invoke()
+        dialog = self.app.profile_dialog
+        dialog.set_text("10.0.0.1 a.test\n10.0.0.2 b.test")
+        dialog.text.focus_force()
+        self.root.update()
+        modifier = "Command" if self.root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        dialog.text.event_generate(f"<{modifier}-a>")
+        self.root.update()
+        self.assertEqual(
+            dialog.text.get("sel.first", "sel.last").strip(), dialog.get_text().strip())
+        dialog.text.event_generate("<Tab>")
+        self.root.update()
+        self.assertIsNot(self.root.focus_get(), dialog.text)
+        self.assertNotIn("\t\t", dialog.get_text())
+        dialog.close()
+
     def settle_window(self):
         end = time.time() + 0.6
         while time.time() < end:
@@ -1501,7 +1786,8 @@ class AppTest(unittest.TestCase):
     def test_starts_on_the_hosts_tab_and_switches(self):
         self.assertEqual(self.shown_pages(), ["hosts"])
         self.assertEqual(
-            [tab.cget("text") for tab in self.app.tabs.values()], ["Hosts", "Domain tools"])
+            [tab.cget("text") for tab in self.app.tabs.values()],
+            ["Hosts", "Domain tools", "Profiles"])
         self.app.tabs["domain"].invoke()
         self.assertEqual(self.shown_pages(), ["domain"])
         self.app.tabs["hosts"].invoke()

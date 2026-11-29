@@ -11,16 +11,18 @@ from tkinter import ttk
 from . import __version__ as VERSION
 from . import about, dialogs, dnsinfo, hosts_core, privileged, probe, resolver, system_ops
 from . import history as history_store
+from . import profiles as profile_store
 from . import settings as settings_store
 from . import theme as palette
 from .dropdown import SelectButton
 from .panels import AddressPanel, LookupPanel
+from .profile_panel import ProfileDialog, ProfilePanel
 
 STATUS_CHOICES = (("All", "all"), ("Blocked", "blocked"), ("Not blocked", "active"))
 FAMILY_CHOICES = (("IPv4 and IPv6", "all"), ("IPv4 only", "4"), ("IPv6 only", "6"))
 SYSTEM_CHECK_MS = 3000
 ROW_LIMIT = 1000
-PAGES = (("Hosts", "hosts"), ("Domain tools", "domain"))
+PAGES = (("Hosts", "hosts"), ("Domain tools", "domain"), ("Profiles", "profiles"))
 THEME_CHOICES = (("System", "system"), ("Light", "light"), ("Dark", "dark"),
                  ("High contrast", "contrast"))
 TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error": "danger"}
@@ -28,10 +30,13 @@ TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error"
 
 class App:
     def __init__(self, root, system, messages=None, history=None, settings=None,
-                 detect=lambda: None, recent=None):
+                 detect=lambda: None, recent=None, profiles=None):
         self.root = root
         self.system = system
         self.history = history or history_store.History()
+        self.profiles = profiles or profile_store.Store()
+        self.profile_dialog = None
+        self._profile_state = profile_store.read("")
         self.settings = settings or settings_store.Settings()
         self.detect = detect
         self.system_mode = detect() or "light"
@@ -68,6 +73,7 @@ class App:
         self._counted = None
         self.query = tk.StringVar(root)
         self.status = tk.StringVar(root, "Ready")
+        self.profile_label = tk.StringVar(root)
         self.summary = tk.StringVar(root)
         self.selection_text = tk.StringVar(root)
         self.family_filter = tk.StringVar(root, "all")
@@ -194,6 +200,8 @@ class App:
         self.family_select.retheme(self.theme)
         self.lookup.retheme(self.theme)
         self.address.retheme(self.theme)
+        self.profile_panel.retheme(self.theme)
+        self.profile_panel.refresh()
 
     def _colour_rows(self):
         colors = self.theme.colors
@@ -282,6 +290,7 @@ class App:
             f"{modifier}-f": self.focus_search,
             f"{modifier}-Key-1": lambda: self.page.set("hosts"),
             f"{modifier}-Key-2": self.open_tools,
+            f"{modifier}-Key-3": lambda: self.page.set("profiles"),
             f"{modifier}-n": self.add_dialog,
             f"{modifier}-b": self.block_dialog,
             f"{modifier}-r": self.reload,
@@ -317,15 +326,20 @@ class App:
             return "break"
 
         # Tk gives this a line-start meaning on some systems. The capital covers Caps Lock.
+        def select_all_text(event):
+            event.widget.tag_add("sel", "1.0", "end-1c")
+            return "break"
+
         for key in ("a", "A"):
             root.bind_class("TEntry", f"<{modifier}-{key}>", select_all)
+            root.bind_class("Text", f"<{modifier}-{key}>", select_all_text)
 
     def show_shortcuts(self):
         key = self.modifier
         rows = (
             (f"{key}N", "Add an entry"), (f"{key}B", "Block a host"),
             (f"{key}F", "Search"), (f"{key}L", "Check what a domain resolves to"),
-            (f"{key}1  and  {key}2", "Switch tabs"),
+            (f"{key}1, {key}2, {key}3", "Switch tabs"),
             ("Enter", "Edit the selected row"),
             ("Delete", "Delete or unblock the selection"), (f"{key}R or F5", "Reload the file"),
             (f"{key}Shift+F", "Flush DNS"), (f"{key}+  and  {key}\u2212", "Change text size"),
@@ -371,6 +385,8 @@ class App:
         self.lookup = LookupPanel(self.theme, self.modes["domain"], self)
         self.address = AddressPanel(self.theme, self.modes["ip"], self)
         self.modes[self.lookup_mode.get()].pack(fill="both", expand=True)
+        self.profile_panel = ProfilePanel(self.theme, self.pages["profiles"], self)
+        self.profile_panel.refresh()
         self.pages[self.page.get()].pack(fill="both", expand=True)
         # Swapped only once complete, with no redraw between, so the window never shows empty.
         if previous:
@@ -528,6 +544,8 @@ class App:
         ttk.Label(row, textvariable=self.status, style="Tone.TLabel").pack(side="left")
         ttk.Label(row, textvariable=self.summary, style="Muted.TLabel").pack(
             side="left", padx=(px(16), 0))
+        ttk.Label(row, textvariable=self.profile_label, style="Muted.TLabel").pack(
+            side="left", padx=(px(16), 0))
         self.dot.configure(foreground=self.theme.colors[TONE_COLORS[self.tone]])
 
     def _set_status(self, message, tone):
@@ -587,6 +605,8 @@ class App:
             kind = f"IPv{hosts_core.family(entry.ip)}"
             blocked = hosts_core.is_blocked(entry.ip)
             state = "\u2298  Blocked" if blocked else "\u2713  Active"
+            if self._in_profile(entry):
+                state = f"{state[0]}  Profile: {self._profile_state.active}"
             item = self.tree.insert("", "end", values=(entry.host, entry.ip, kind, state))
             # Tk may turn numeric-looking cell values into numbers, so keep the originals.
             self._shown[item] = entry
@@ -613,6 +633,9 @@ class App:
             self.placeholder.place(x=self.theme.px(14), rely=0.5, anchor="w")
         self._selection_changed()
 
+    def _in_profile(self, entry):
+        return entry.line in self._profile_state.lines
+
     def _selected(self):
         return [self._shown[item] for item in self.tree.selection()]
 
@@ -632,7 +655,8 @@ class App:
 
     def _update_buttons(self):
         selected = len(self.tree.selection())
-        enabled = {"Edit": selected == 1, "Delete": selected > 0}
+        owned = any(self._in_profile(entry) for entry in self._selected())
+        enabled = {"Edit": selected == 1 and not owned, "Delete": selected > 0 and not owned}
         for name, button in self.buttons.items():
             allowed = not self.busy and enabled.get(name, True)
             button.state(["!disabled"] if allowed else ["disabled"])
@@ -646,7 +670,11 @@ class App:
             self.messages.showerror("Cannot read hosts file", str(error), parent=self.root)
             self.text = ""
         self.document = hosts_core.HostsDocument(self.text)
+        self._profile_state = profile_store.read(self.text)
+        active = self._profile_state.active
+        self.profile_label.set(f"Profile: {active}" if active else "")
         self._show()
+        self.profile_panel.refresh()
 
     def _entry_dialog(self, title, originals=(), block=False, action=None):
         self.last_dialog = dialogs.EntryDialog(
@@ -671,7 +699,7 @@ class App:
 
     def edit_dialog(self):
         selected = self._selected()
-        if not self.busy and len(selected) == 1:
+        if not self.busy and len(selected) == 1 and not self._in_profile(selected[0]):
             return self._entry_dialog("Edit entry", self.document.related(selected[0]))
 
     def _double_click(self, event):
@@ -702,6 +730,8 @@ class App:
         if not originals and not plan.new and not plan.host_conflicts:
             return refuse(self._already(plan.exists))
 
+        if any(self._in_profile(e) for e in [*plan.host_conflicts, *originals]):
+            return refuse(self._owned_by_profile())
         removals = list(plan.host_conflicts)
         if removals and not self._confirm_override(pairs[0][1], removals, parent):
             return False
@@ -711,6 +741,8 @@ class App:
             if choice is None:
                 return False
             if choice == "replace":
+                if any(self._in_profile(e) for e in shared):
+                    return refuse(self._owned_by_profile())
                 removals += shared
 
         document.apply(pairs, originals, removals)
@@ -777,7 +809,7 @@ class App:
 
     def delete_selected(self):
         selected = self._selected()
-        if self.busy or not selected:
+        if self.busy or not selected or any(self._in_profile(e) for e in selected):
             return
         unblocking = self._all_blocked(selected)
         doomed = {}
@@ -785,7 +817,7 @@ class App:
             group = (
                 self.document.related(entry) if hosts_core.is_blocked(entry.ip) else [entry]
             )
-            doomed.update(dict.fromkeys(group))
+            doomed.update(dict.fromkeys(e for e in group if not self._in_profile(e)))
         doomed = list(doomed)
         if unblocking:
             count = len({e.host.lower() for e in doomed})
@@ -806,14 +838,107 @@ class App:
         ])
 
     def _save(self, document, events):
-        new, old = document.text(), self.text
+        self._save_text(document.text(), "Saved and DNS cache flushed.", events=events)
+
+    def _save_text(self, new, success, saved=None, events=()):
+        old = self.text
         self._run(
             "Saving and flushing DNS...",
             lambda: self.system.save(new, old),
-            "Saved and DNS cache flushed.",
+            success,
             "The change was saved, but the DNS cache could not be flushed.",
             events,
+            saved,
         )
+
+    def _owned_by_profile(self):
+        return (f"That entry belongs to the profile {self._profile_state.active}. "
+                "Change it on the Profiles tab.")
+
+    def show_error(self, title, message):
+        self.messages.showerror(title, message, parent=self.root)
+
+    def switch_profile(self, name):
+        """Put the named profile into the hosts file, or none. False if nothing was started."""
+        if self.busy:
+            return False
+        self.reload()
+        saved = self.profiles.get(name) if name else ""
+        try:
+            if name and saved is None:
+                raise profile_store.ProfileError(f"The profile {name} is not saved here.")
+            change = profile_store.switch(self.text, name, saved)
+        except profile_store.ProfileError as error:
+            self.show_error("Cannot switch profile", str(error))
+            return False
+        if change.text == self.text:
+            self.profile_panel.refresh()
+            return True
+        parts = [f"Switch to the profile {name}?" if name else "Switch the profile off?"]
+        if name:
+            parts.append(f"Hosts added: {profile_store.count(saved)}")
+        for title, lines in (("Your lines that will be turned off:", change.disabled),
+                             ("Lines that will be restored:", change.restored)):
+            if lines:
+                more = f"\n... and {len(lines) - 8} more" if len(lines) > 8 else ""
+                parts.append(title + "\n" + "\n".join(lines[:8]) + more)
+        if not self.messages.askyesno(
+            "Profile", "\n\n".join(parts), parent=self.root, confirm="Switch"
+        ):
+            return False
+        done = f"Profile {name} is active." if name else "No profile is active."
+        self._save_text(change.text, done)
+        return True
+
+    def edit_profile(self, name):
+        if self.busy:
+            return None
+        text = self.profiles.get(name) or "" if name else ""
+        self.profile_dialog = ProfileDialog(
+            self.theme, self.root, name, text, self._save_profile)
+        return self.profile_dialog
+
+    def _save_profile(self, name, text, previous):
+        """Store a profile; returns the reason when it cannot be saved."""
+        was_active = previous and previous == profile_store.read(self.text).active
+        try:
+            name = self.profiles.save(name, text, previous=previous)
+        except (profile_store.ProfileError, OSError) as error:
+            return str(error)
+        if was_active:
+            # After the editor has closed, so the question is not stacked on top of it.
+            self.root.after_idle(self.switch_profile, name)
+        self.profile_panel.refresh()
+        return ""
+
+    def delete_profile(self, name):
+        if self.busy:
+            return
+        active = name == profile_store.read(self.text).active
+        question = f"Delete the profile {name}?"
+        if active:
+            question += "\n\nIt is active, so it is switched off and your lines are restored."
+        if not self.messages.askyesno(
+            "Delete profile", question, parent=self.root, confirm="Delete", danger=True
+        ):
+            return
+
+        def forget():
+            try:
+                self.profiles.delete(name)
+            except OSError as error:
+                self.show_error("Profile not deleted", str(error))
+            self.profile_panel.refresh()
+
+        if not active:
+            forget()
+            return
+        try:
+            change = profile_store.switch(self.text, None)
+        except profile_store.ProfileError as error:
+            self.show_error("Cannot switch profile", str(error))
+            return
+        self._save_text(change.text, f"Profile {name} was switched off and deleted.", forget)
 
     def flush(self):
         if not self.busy:
@@ -824,9 +949,10 @@ class App:
                 "The DNS cache could not be flushed. No supported cache service may be running.",
             )
 
-    def _run(self, progress, task, success, flush_failure, events=()):
+    def _run(self, progress, task, success, flush_failure, events=(), saved=None):
         self.busy = True
         self._update_buttons()
+        self.profile_panel.refresh()
         self._set_status(progress, "busy")
         outcome = []
 
@@ -850,6 +976,8 @@ class App:
             self._finish(error, success, flush_failure)
             if error is None or isinstance(error, system_ops.FlushFailed):
                 self._remember(events)
+                if saved:
+                    saved()
 
         self.root.after(50, poll)
 
@@ -908,7 +1036,8 @@ def main(argv=None):
         history=history_store.History(data / "history.json"),
         settings=settings_store.Settings(data / "settings.json"),
         detect=settings_store.system_theme,
-        recent=history_store.RecentNames(data / "lookups.json"))
+        recent=history_store.RecentNames(data / "lookups.json"),
+        profiles=profile_store.Store(data / "profiles.json"))
     root.mainloop()
 
 

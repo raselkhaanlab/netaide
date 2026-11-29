@@ -356,7 +356,9 @@ class Theme:
                             background=behind, padding=(px(6), px(2)), anchor="w")
             style.map(name, background=[("active", behind)])
 
-        for name, behind in (("Search", c["background"]), ("Combo", c["surface"])):
+        for name, behind in (
+            ("Search", c["background"]), ("Combo", c["surface"]), ("Form", c["surface"]),
+        ):
             full = f"{name}.TEntry"
             self._surface(
                 full, "Entry",
@@ -371,6 +373,15 @@ class Theme:
             style.map(full, foreground=[("disabled", c["muted"])])
 
         style.configure("Chevron.TLabel", background=c["surface"], padding=0)
+
+        style.element_create(
+            "Editor.TFrame.surface", "image",
+            self._image(c["surface"], c["control"], c["surface"]),
+            ("focus", self._image(c["surface"], c["focus"], c["surface"], width=ring)),
+            border=px(8) + 1, padding=0, sticky="nswe",
+        )
+        style.layout("Editor.TFrame", [("Editor.TFrame.surface", {"sticky": "nswe"})])
+        style.configure("Editor.TFrame", background=c["surface"])
 
         style.element_create(
             "Card.surface", "image",
