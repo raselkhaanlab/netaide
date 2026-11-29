@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 
-from hosts_manager import history
+from netaide import history
 
 
 class SuggestTest(unittest.TestCase):
@@ -100,13 +100,38 @@ class StorageTest(unittest.TestCase):
     def test_default_path_per_platform(self):
         home = Path("/home/u")
         self.assertEqual(history.default_path("linux", {}, home),
-                         home / ".local/share/hosts-manager/history.json")
+                         home / ".local/share/netaide/history.json")
         self.assertEqual(history.default_path("linux", {"XDG_DATA_HOME": "/d"}, home),
-                         Path("/d/hosts-manager/history.json"))
+                         Path("/d/netaide/history.json"))
         self.assertEqual(history.default_path("darwin", {}, home),
-                         home / "Library/Application Support/HostsManager/history.json")
+                         home / "Library/Application Support/NetAide/history.json")
         self.assertEqual(history.default_path("win32", {"APPDATA": "/r"}, home),
-                         Path("/r/HostsManager/history.json"))
+                         Path("/r/NetAide/history.json"))
+
+
+class FormerDataTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name)
+
+    def test_copies_the_old_folder_once_and_keeps_it(self):
+        for platform, old, new in (("linux", "hosts-manager", "netaide"),
+                                   ("win32", "HostsManager", "NetAide")):
+            with self.subTest(platform=platform):
+                former = self.base / old
+                former.mkdir()
+                (former / "profiles.json").write_text("[1]")
+                history.adopt_former_data(self.base / new, platform)
+                self.assertEqual((self.base / new / "profiles.json").read_text(), "[1]")
+                (former / "profiles.json").write_text("[2]")
+                history.adopt_former_data(self.base / new, platform)
+                self.assertEqual((self.base / new / "profiles.json").read_text(), "[1]")
+                self.assertTrue(former.is_dir())
+
+    def test_nothing_to_copy(self):
+        history.adopt_former_data(self.base / "netaide", "linux")
+        self.assertFalse((self.base / "netaide").exists())
 
 
 if __name__ == "__main__":

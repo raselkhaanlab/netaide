@@ -6,7 +6,7 @@ import unittest
 from tkinter import ttk
 from unittest import mock
 
-from hosts_manager import about, app, dnsinfo, ports, probe, profiles, resolver, system_ops
+from netaide import about, app, dnsinfo, ports, probe, profiles, resolver, system_ops
 
 
 def descendants(widget):
@@ -2152,7 +2152,7 @@ class AppTest(unittest.TestCase):
     def test_about_shows_app_and_developer(self):
         dialog = self.app.open_about()
         shown = " | ".join(self.about_texts(dialog.window))
-        for expected in ("Hosts Manager", f"Version {about.VERSION}", "Md Rasel Khan",
+        for expected in ("NetAide", f"Version {about.VERSION}", "Md Rasel Khan",
                          "mdraselkhanparla@gmail.com", "github.com/raselkhaanlab",
                          "github.com/raselkhaanlab/netaide", "MIT License"):
             self.assertIn(expected, shown)

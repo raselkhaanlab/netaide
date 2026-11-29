@@ -27,7 +27,9 @@
 - New logo and a smaller footer credit
 - `psutil` is now required
 - macOS ships as a `.pkg` installer
-- The repository is now `netaide`
+- Hosts Manager is now **NetAide**, with a new logo. History, settings and profiles are copied
+  from the old folder on first start, an old profile block in the hosts file keeps working, and the
+  Linux package replaces `hosts-manager`
 
 ### Fixed
 

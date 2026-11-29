@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hosts_manager import history, hosts_core, resolver
+from netaide import history, hosts_core, resolver
 
 
 def answers(*addresses):

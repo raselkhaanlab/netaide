@@ -13,7 +13,7 @@ STALE = 21
 WRITE_FAILED = 22
 FLUSH_FAILED = 23
 FORBIDDEN = 24
-BACKUP_SUFFIX = ".hosts-manager.bak"
+BACKUP_SUFFIX = ".netaide.bak"
 
 
 def _succeeds(command, run):
@@ -89,7 +89,7 @@ def _swap(temp, path):
 
 def _write_whole(path, content, like):
     """Replace path in one step. A symlink at path is replaced, never written through."""
-    handle, temp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".hosts-manager-")
+    handle, temp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".netaide-")
     try:
         with os.fdopen(handle, "wb") as file:
             file.write(content)

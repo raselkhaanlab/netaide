@@ -1,6 +1,6 @@
-<img src="packaging/icons/hosts-manager-128.png" alt="Hosts Manager logo" width="96">
+<img src="packaging/icons/netaide-128.png" alt="NetAide logo" width="96">
 
-# Hosts Manager
+# NetAide
 
 A desktop toolkit that helps developers manage and troubleshoot local networking, from host
 mappings and DNS to connections and ports. For Linux, macOS and Windows. Written in Python with
@@ -48,10 +48,10 @@ need no separate Python on Windows or macOS.
 
 | System | File |
 |--------|------|
-| Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later | `hosts-manager_<version>_all.deb` |
-| Windows, 64-bit | `HostsManager-Setup-<version>.exe` |
-| Mac with Apple silicon | `HostsManager-<version>-arm64.pkg` |
-| Mac with an Intel processor | `HostsManager-<version>-x86_64.pkg` |
+| Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later | `netaide_<version>_all.deb` |
+| Windows, 64-bit | `NetAide-Setup-<version>.exe` |
+| Mac with Apple silicon | `NetAide-<version>-arm64.pkg` |
+| Mac with an Intel processor | `NetAide-<version>-x86_64.pkg` |
 
 The app asks for administrator permission only when it saves, flushes, or when you ask for it on
 the Ports tab. Start it as a normal user.
@@ -63,20 +63,20 @@ The installers are not code-signed, so Windows and macOS warn before the first i
 2. Install it. Keep the `./`, otherwise `apt` searches online for that name.
 
    ```bash
-   sudo apt install ./hosts-manager_<version>_all.deb
+   sudo apt install ./netaide_<version>_all.deb
    ```
 
-3. Open the application menu and search for **Hosts Manager**, or run `hosts-manager`.
+3. Open the application menu and search for **NetAide**, or run `netaide`.
 
 To update, install the newer file the same way. Other distributions can
 [run from source](#run-from-source).
 
 ### Windows
 
-1. Double-click `HostsManager-Setup-<version>.exe`.
+1. Double-click `NetAide-Setup-<version>.exe`.
 2. If **Windows protected your PC** appears, choose **More info**, then **Run anyway**.
 3. Allow the administrator prompt and follow the steps. A desktop shortcut is optional.
-4. Press the Windows key and type **Hosts Manager**.
+4. Press the Windows key and type **NetAide**.
 
 To update, run the newer installer.
 
@@ -86,7 +86,7 @@ To update, run the newer installer.
    you have.
 2. If macOS blocks it, open **System Settings > Privacy & Security** and choose **Open Anyway**.
 3. Follow the installer and enter your password.
-4. Open **Hosts Manager** from Spotlight, Launchpad or the Applications folder.
+4. Open **NetAide** from Spotlight, Launchpad or the Applications folder.
 
 To update, install the newer package.
 
@@ -97,40 +97,40 @@ them, delete or unblock them in the app first.
 
 ### Linux
 
-Right-click the **Hosts Manager** icon in the application menu or dock, choose
-**Uninstall Hosts Manager** and enter your password. Or use a terminal:
+Right-click the **NetAide** icon in the application menu or dock, choose
+**Uninstall NetAide** and enter your password. Or use a terminal:
 
 ```bash
-sudo apt remove hosts-manager
+sudo apt remove netaide
 ```
 
 Optional, to remove your history, settings and the last backup:
 
 ```bash
-rm -rf ~/.local/share/hosts-manager
-sudo rm -f /etc/hosts.hosts-manager.bak
+rm -rf ~/.local/share/netaide
+sudo rm -f /etc/hosts.netaide.bak
 ```
 
 ### Windows
 
 1. Open **Settings > Apps > Installed apps**.
-2. Find **Hosts Manager**, open its menu and choose **Uninstall**.
+2. Find **NetAide**, open its menu and choose **Uninstall**.
 
-Optional: delete the folder `%APPDATA%\HostsManager` (history and settings) and the file
-`C:\Windows\System32\drivers\etc\hosts.hosts-manager.bak` (needs administrator rights).
+Optional: delete the folder `%APPDATA%\NetAide` (history and settings) and the file
+`C:\Windows\System32\drivers\etc\hosts.netaide.bak` (needs administrator rights).
 
 ### macOS
 
 ```bash
-sudo rm -rf "/Applications/Hosts Manager.app"
-sudo pkgutil --forget com.mdraselkhan.hostsmanager
+sudo rm -rf "/Applications/NetAide.app"
+sudo pkgutil --forget com.mdraselkhan.netaide
 ```
 
 Optional, to remove your history, settings and the last backup:
 
 ```bash
-rm -rf ~/Library/Application\ Support/HostsManager
-sudo rm -f /etc/hosts.hosts-manager.bak
+rm -rf ~/Library/Application\ Support/NetAide
+sudo rm -f /etc/hosts.netaide.bak
 ```
 
 ## Run from source
@@ -143,7 +143,7 @@ You need [uv](https://docs.astral.sh/uv/) and a Python with Tkinter.
 ```bash
 git clone https://github.com/raselkhaanlab/netaide.git
 cd netaide
-uv run hosts-manager
+uv run netaide
 ```
 
 If Tkinter is missing:
@@ -167,7 +167,7 @@ The interface tests need a display. On a headless Linux machine use `xvfb-run -a
 To try changes without touching the real file:
 
 ```bash
-uv run hosts-manager --hosts-file path/to/copy-of-hosts
+uv run netaide --hosts-file path/to/copy-of-hosts
 ```
 
 That file is written with your own rights. Saving still flushes DNS, so Linux and macOS still ask
@@ -176,7 +176,7 @@ for permission.
 ### Project layout
 
 ```
-src/hosts_manager/
+src/netaide/
     app.py            main window and user actions
     about.py          name, version and developer details
     resolver.py       domain lookup through the system resolver
@@ -217,7 +217,7 @@ Build each installer on the system it targets. Output goes to `dist/`.
 | macOS | nothing extra | `uv run --group build python packaging/build_frozen.py` |
 
 The **Installers** GitHub Actions workflow builds all of them and attaches them to the run. Start it
-by hand or push a `v*` tag. The version is set in `src/hosts_manager/__init__.py`.
+by hand or push a `v*` tag. The version is set in `src/netaide/__init__.py`.
 
 ## Contributing
 

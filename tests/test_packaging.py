@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hosts_manager import __version__, app, privileged, system_ops
+from netaide import __version__, app, privileged, system_ops
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
-PACKAGE = ROOT / "src" / "hosts_manager"
+PACKAGE = ROOT / "src" / "netaide"
 
 
 def load(path):
@@ -52,6 +52,11 @@ class FrozenHelperTest(unittest.TestCase):
 
 
 class DependencyTest(unittest.TestCase):
+    def test_linux_package_takes_the_place_of_the_former_one(self):
+        control = load(PACKAGING / "build_deb.py").CONTROL
+        for line in ("Replaces: hosts-manager", "Conflicts: hosts-manager"):
+            self.assertIn(line, control)
+
     def test_linux_package_installs_the_one_library_the_app_needs(self):
         control = load(PACKAGING / "build_deb.py").CONTROL
         self.assertIn("python3-psutil (>= 5.9)", control)
@@ -77,7 +82,7 @@ class WindowIconTest(unittest.TestCase):
         for size in (64, 128):
             self.assertEqual(
                 (PACKAGE / f"icon-{size}.png").read_bytes(),
-                (PACKAGING / "icons" / f"hosts-manager-{size}.png").read_bytes())
+                (PACKAGING / "icons" / f"netaide-{size}.png").read_bytes())
 
     def test_macos_keeps_the_bundle_icon(self):
         root = mock.Mock()
@@ -96,17 +101,17 @@ class IconTest(unittest.TestCase):
     def test_every_size_comes_from_the_drawn_logo(self):
         for size in (16, 32, 48, 64, 128, 256, 512):
             self.assertEqual(
-                (self.out / f"hosts-manager-{size}.png").read_bytes(),
-                (PACKAGING / "icons" / f"hosts-manager-{size}.png").read_bytes())
+                (self.out / f"netaide-{size}.png").read_bytes(),
+                (PACKAGING / "icons" / f"netaide-{size}.png").read_bytes())
 
     def test_png_sizes(self):
         for size in (16, 32, 48, 64, 128, 256, 512):
-            data = (self.out / f"hosts-manager-{size}.png").read_bytes()
+            data = (self.out / f"netaide-{size}.png").read_bytes()
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))
 
     def test_windows_icon_lists_every_image(self):
-        data = (self.out / "hosts-manager.ico").read_bytes()
+        data = (self.out / "netaide.ico").read_bytes()
         reserved, kind, count = struct.unpack("<HHH", data[:6])
         self.assertEqual((reserved, kind, count), (0, 1, 4))
         length, offset = struct.unpack("<II", data[14:22])
@@ -114,7 +119,7 @@ class IconTest(unittest.TestCase):
         self.assertGreater(length, 0)
 
     def test_mac_icon_length_matches(self):
-        data = (self.out / "hosts-manager.icns").read_bytes()
+        data = (self.out / "netaide.icns").read_bytes()
         self.assertEqual(data[:4], b"icns")
         self.assertEqual(struct.unpack(">I", data[4:8])[0], len(data))
 
@@ -136,7 +141,7 @@ class DebTest(unittest.TestCase):
             check=True).stdout.strip()
 
     def test_metadata(self):
-        self.assertEqual(self.package.name, f"hosts-manager_{__version__}_all.deb")
+        self.assertEqual(self.package.name, f"netaide_{__version__}_all.deb")
         self.assertEqual(self.field("Version"), __version__)
         for needed in ("python3", "python3-tk", "pkexec"):
             self.assertIn(needed, self.field("Depends"))
@@ -144,38 +149,38 @@ class DebTest(unittest.TestCase):
 
     def test_menu_entry_makes_the_app_searchable(self):
         entry = configparser.ConfigParser(interpolation=None)
-        entry.read(self.tree / "usr/share/applications/hosts-manager.desktop")
+        entry.read(self.tree / "usr/share/applications/netaide.desktop")
         values = entry["Desktop Entry"]
-        self.assertEqual(values["name"], "Hosts Manager")
-        self.assertEqual(values["exec"], "hosts-manager")
-        self.assertEqual(values["icon"], "hosts-manager")
+        self.assertEqual(values["name"], "NetAide")
+        self.assertEqual(values["exec"], "netaide")
+        self.assertEqual(values["icon"], "netaide")
         self.assertEqual(values["terminal"], "false")
         for word in ("hosts", "dns", "block"):
             self.assertIn(word, values["keywords"].lower())
         self.assertTrue(
-            (self.tree / "usr/share/icons/hicolor/256x256/apps/hosts-manager.png").exists())
+            (self.tree / "usr/share/icons/hicolor/256x256/apps/netaide.png").exists())
 
     def test_launcher_and_every_module_are_installed(self):
-        launcher = self.tree / "usr/bin/hosts-manager"
+        launcher = self.tree / "usr/bin/netaide"
         self.assertEqual(launcher.stat().st_mode & 0o777, 0o755)
-        share = self.tree / "usr/share/hosts-manager"
+        share = self.tree / "usr/share/netaide"
         self.assertTrue((share / "run.py").exists())
-        installed = {p.name for p in (share / "hosts_manager").glob("*.py")}
+        installed = {p.name for p in (share / "netaide").glob("*.py")}
         self.assertEqual(installed, {p.name for p in PACKAGE.glob("*.py")})
 
     def test_window_icons_are_installed_with_the_package(self):
-        package = self.tree / "usr/share/hosts-manager/hosts_manager"
+        package = self.tree / "usr/share/netaide/netaide"
         for size in (64, 128):
             self.assertTrue((package / f"icon-{size}.png").exists())
 
     def test_menu_icon_offers_uninstall(self):
         entry = configparser.ConfigParser(interpolation=None)
-        entry.read(self.tree / "usr/share/applications/hosts-manager.desktop")
+        entry.read(self.tree / "usr/share/applications/netaide.desktop")
         self.assertEqual(entry["Desktop Entry"]["actions"], "uninstall;")
         action = entry["Desktop Action uninstall"]
-        self.assertEqual(action["name"], "Uninstall Hosts Manager")
-        self.assertEqual(action["exec"], "hosts-manager-uninstall")
-        script = self.tree / "usr/bin/hosts-manager-uninstall"
+        self.assertEqual(action["name"], "Uninstall NetAide")
+        self.assertEqual(action["exec"], "netaide-uninstall")
+        script = self.tree / "usr/bin/netaide-uninstall"
         self.assertEqual(script.stat().st_mode & 0o777, 0o755)
 
     def uninstall_with(self, pkexec_status):
@@ -189,14 +194,14 @@ class DebTest(unittest.TestCase):
                 fake.write_text(f"#!/bin/sh\n{body}\n")
                 fake.chmod(0o755)
             result = subprocess.run(
-                ["/bin/sh", self.tree / "usr/bin/hosts-manager-uninstall"],
+                ["/bin/sh", self.tree / "usr/bin/netaide-uninstall"],
                 env={"PATH": folder}, capture_output=True)
             return result.returncode, log.read_text().splitlines()
 
     def test_uninstall_removes_only_this_package_and_says_so(self):
         status, lines = self.uninstall_with(0)
         self.assertEqual(status, 0)
-        self.assertEqual(lines[0], "pkexec /usr/bin/apt-get remove -y hosts-manager")
+        self.assertEqual(lines[0], "pkexec /usr/bin/apt-get remove -y netaide")
         self.assertIn("was removed", lines[1])
         self.assertIn("kept", lines[1])
 
@@ -207,21 +212,21 @@ class DebTest(unittest.TestCase):
     def test_failed_uninstall_explains_what_to_do(self):
         status, lines = self.uninstall_with(100)
         self.assertEqual(status, 100)
-        self.assertIn("sudo apt remove hosts-manager", lines[1])
+        self.assertIn("sudo apt remove netaide", lines[1])
 
     def test_installed_copy_starts(self):
         result = subprocess.run(
-            [sys.executable, "-s", "-B", self.tree / "usr/share/hosts-manager/run.py",
+            [sys.executable, "-s", "-B", self.tree / "usr/share/netaide/run.py",
              "--version"], capture_output=True, text=True, cwd=self.folder)
-        self.assertEqual(result.stdout.strip(), f"Hosts Manager {__version__}")
+        self.assertEqual(result.stdout.strip(), f"NetAide {__version__}")
 
 
 class ModuleEntryTest(unittest.TestCase):
     def test_package_runs_as_a_module(self):
         result = subprocess.run(
-            [sys.executable, "-m", "hosts_manager", "--version"],
+            [sys.executable, "-m", "netaide", "--version"],
             capture_output=True, text=True)
-        self.assertEqual(result.stdout.strip(), f"Hosts Manager {__version__}")
+        self.assertEqual(result.stdout.strip(), f"NetAide {__version__}")
 
 
 class MacInstallerTest(unittest.TestCase):
@@ -238,7 +243,7 @@ class MacInstallerTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             dist, work = Path(folder, "dist"), Path(folder, "build")
-            (dist / "Hosts Manager.app").mkdir(parents=True)
+            (dist / "NetAide.app").mkdir(parents=True)
             with mock.patch.multiple(builder, run=record, DIST=dist, WORK=work,
                                      freeze=lambda *a: None), \
                     mock.patch.object(builder.subprocess, "check_output", return_value="arm64\n"):
@@ -248,7 +253,7 @@ class MacInstallerTest(unittest.TestCase):
         self.assertEqual(build[0], "pkgbuild")
         self.assertEqual(build[build.index("--install-location") + 1], "/Applications")
         self.assertEqual(build[build.index("--ownership") + 1], "recommended")
-        self.assertTrue(build[-1].endswith(f"HostsManager-{__version__}-arm64.pkg"))
+        self.assertTrue(build[-1].endswith(f"NetAide-{__version__}-arm64.pkg"))
         self.assertFalse(plist[0]["BundleIsRelocatable"])
 
     def test_workflow_uploads_the_package(self):
@@ -260,7 +265,7 @@ class MacInstallerTest(unittest.TestCase):
 class WindowsInstallerTest(unittest.TestCase):
     def test_script_adds_start_menu_entry_and_uninstaller(self):
         script = (PACKAGING / "windows.iss").read_text(encoding="utf-8")
-        self.assertIn(r"{autoprograms}\Hosts Manager", script)
+        self.assertIn(r"{autoprograms}\NetAide", script)
         self.assertIn("UninstallDisplayIcon", script)
         self.assertIn("{#AppVersion}", script)
 

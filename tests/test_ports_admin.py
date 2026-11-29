@@ -5,7 +5,7 @@ import sys
 import threading
 import unittest
 
-from hosts_manager import ports, ports_admin, system_ops
+from netaide import ports, ports_admin, system_ops
 
 ROW = {
     "port": 8080, "address": "127.0.0.1", "pid": 10, "name": "java", "user": "ci",

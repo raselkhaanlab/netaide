@@ -96,7 +96,7 @@ def _http(connection, host, port, default_port):
     client.sock = connection
     name = host if port == default_port else f"{host}:{port}"
     client.request("HEAD", "/", headers={
-        "Host": name, "User-Agent": f"HostsManager/{__version__}", "Connection": "close"})
+        "Host": name, "User-Agent": f"NetAide/{__version__}", "Connection": "close"})
     response = client.getresponse()
     rows = [Row("HTTP", f"{response.status} {response.reason}".strip(), response.status < 400)]
     location = response.getheader("Location")

@@ -1,5 +1,5 @@
 [project]
-name = "hosts-manager"
+name = "netaide"
 dynamic = ["version"]
 description = "Desktop toolkit to manage and troubleshoot local networking for developers"
 readme = "README.md"
@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.gui-scripts]
-hosts-manager = "hosts_manager.app:main"
+netaide = "netaide.app:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
@@ -34,10 +34,10 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
-path = "src/hosts_manager/__init__.py"
+path = "src/netaide/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hosts_manager"]
+packages = ["src/netaide"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

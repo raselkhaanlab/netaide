@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from hosts_manager import probe
+from netaide import probe
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

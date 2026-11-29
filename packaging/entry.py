@@ -1,3 +1,3 @@
-from hosts_manager.app import main
+from netaide.app import main
 
 main()

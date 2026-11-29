@@ -3,7 +3,7 @@ import threading
 import time
 import unittest
 
-from hosts_manager import dnsinfo
+from netaide import dnsinfo
 
 QUERY = """example.test: 203.0.113.7                             -- link: wlan0
               2001:db8::7                             -- link: wlan0

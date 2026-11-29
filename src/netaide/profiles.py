@@ -16,10 +16,17 @@ from pathlib import Path
 
 from . import hosts_core
 
-BEGIN = "# >>> Hosts Manager profile:"
-END = "# <<< Hosts Manager profile"
-OFF = "# [Hosts Manager off] "
-KEPT = "# kept by Hosts Manager"
+BEGIN = "# >>> NetAide profile:"
+END = "# <<< NetAide profile"
+OFF = "# [NetAide off] "
+KEPT = "# kept by NetAide"
+# Markers written before the app was renamed; they are read and replaced with the ones above.
+FORMER = (
+    ("# >>> Hosts Manager profile:", BEGIN),
+    ("# <<< Hosts Manager profile", END),
+    ("# [Hosts Manager off] ", OFF),
+    ("# kept by Hosts Manager", KEPT),
+)
 # Notes on the opening marker that the file had no final newline before the block was added.
 NO_NEWLINE = " [no final newline]"
 NAME = re.compile(r"[A-Za-z0-9 _.\-]+")
@@ -70,9 +77,15 @@ def _parse(text):
         if not line:
             continue
         if any(marker.strip() in line for marker in (BEGIN, END, OFF, KEPT)):
-            raise ProfileError(f"Line {number}: this comment is reserved by Hosts Manager.")
+            raise ProfileError(f"Line {number}: this comment is reserved by NetAide.")
         parsed.append(_entry(number, line))
     return parsed
+
+
+def _upgrade(text):
+    for former, current in FORMER:
+        text = text.replace(former, current)
+    return text
 
 
 def render(text: str) -> list[str]:
@@ -119,7 +132,7 @@ def _title(line):
 
 
 def read(text: str) -> State:
-    lines = hosts_core.LINE.findall(text)
+    lines = hosts_core.LINE.findall(_upgrade(text))
     disabled = any(_bare(line).startswith(OFF) for line in lines)
     try:
         found = _locate(lines)
@@ -133,7 +146,7 @@ def read(text: str) -> State:
 
 def block_text(text: str) -> str:
     """The active block as profile text, without the names carried over from disabled lines."""
-    lines = hosts_core.LINE.findall(text)
+    lines = hosts_core.LINE.findall(_upgrade(text))
     found = _locate(lines)
     if not found:
         return ""
@@ -164,6 +177,7 @@ def _switch_off(lines):
 
 def switch(text: str, name: str | None, profile: str = "") -> Change:
     """The hosts file with profile name active, or with no profile when name is None."""
+    text = _upgrade(text)
     original = hosts_core.LINE.findall(text)
     newline = "\r\n" if "\r\n" in text else "\n"
     was_off = {_bare(line)[len(OFF):] for line in original if _bare(line).startswith(OFF)}
@@ -205,7 +219,7 @@ def switch(text: str, name: str | None, profile: str = "") -> Change:
 def modified(text: str, profile: str) -> bool:
     """Whether the hosts file differs from what switching the active profile on would write."""
     state = read(text)
-    return bool(state.active) and switch(text, state.active, profile).text != text
+    return bool(state.active) and switch(text, state.active, profile).text != _upgrade(text)
 
 
 class Store:

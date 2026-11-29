@@ -10,7 +10,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from hosts_manager import privileged, system_ops
+from netaide import privileged, system_ops
 
 
 def digest(data):

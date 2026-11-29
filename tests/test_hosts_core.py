@@ -1,7 +1,7 @@
 import time
 import unittest
 
-from hosts_manager import hosts_core as core
+from netaide import hosts_core as core
 
 SAMPLE = (
     "127.0.0.1 localhost\n"

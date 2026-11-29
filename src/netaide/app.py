@@ -400,7 +400,7 @@ class App:
 
     def _build(self):
         px = self.theme.px
-        self.root.title("Hosts Manager")
+        self.root.title("NetAide")
         previous = getattr(self, "view", None)
         self.view = ttk.Frame(self.root)
         self.buttons = {}
@@ -455,7 +455,7 @@ class App:
             ttk.Label(heading, image=self._logo).pack(side="left", padx=(0, px(12)))
         titles = ttk.Frame(heading)
         titles.pack(side="left")
-        ttk.Label(titles, text="Hosts Manager", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(titles, text="NetAide", style="Title.TLabel").pack(anchor="w")
         path = self.system.path
         if len(path) > 40:
             path = "\u2026" + path[-39:]
@@ -1060,7 +1060,7 @@ def main(argv=None):
         sys.exit(port_tools.main(argv[1:]))
     parser = argparse.ArgumentParser(description="Manage the hosts file and test connections.")
     parser.add_argument("--hosts-file", help="use another file instead of the system hosts file")
-    parser.add_argument("--version", action="version", version=f"Hosts Manager {VERSION}")
+    parser.add_argument("--version", action="version", version=f"NetAide {VERSION}")
     arguments = parser.parse_args(argv)
     if sys.platform == "win32":
         import ctypes
@@ -1069,9 +1069,10 @@ def main(argv=None):
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except (AttributeError, OSError):
             pass
-    root = tk.Tk(className="hostsManager" if sys.platform.startswith("linux") else "Tk")
+    root = tk.Tk(className="netaide" if sys.platform.startswith("linux") else "Tk")
     set_window_icon(root)
     data = history_store.default_path().parent
+    history_store.adopt_former_data(data)
     App(root, system_ops.System(arguments.hosts_file),
         history=history_store.History(data / "history.json"),
         settings=settings_store.Settings(data / "settings.json"),

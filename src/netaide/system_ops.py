@@ -192,7 +192,7 @@ class System:
     def save(self, new_text, old_text):
         new = new_text.encode("utf-8", "surrogateescape")
         old = old_text.encode("utf-8", "surrogateescape")
-        handle, temp = tempfile.mkstemp(prefix="hosts-manager-")
+        handle, temp = tempfile.mkstemp(prefix="netaide-")
         try:
             with os.fdopen(handle, "wb") as file:
                 file.write(new)

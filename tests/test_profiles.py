@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hosts_manager import hosts_core, profiles
+from netaide import hosts_core, profiles
 
 BASE = (
     "127.0.0.1\tlocalhost\n"
@@ -145,6 +145,32 @@ class StateTest(unittest.TestCase):
         self.assertTrue(profiles.read(text).leftover)
         self.assertEqual(
             profiles.switch(text, None).text, "10.9.9.9 a.test\n1.1.1.1 b.test\n")
+
+
+class FormerNameTest(unittest.TestCase):
+    """A block written before the rename keeps working."""
+
+    def former(self):
+        text = profiles.switch(BASE, "dev", DEV).text
+        for old, new in profiles.FORMER:
+            text = text.replace(new, old)
+        self.assertIn("Hosts Manager", text)
+        return text
+
+    def test_is_read_as_the_active_profile_and_unchanged(self):
+        text = self.former()
+        state = profiles.read(text)
+        self.assertEqual((state.active, state.broken), ("dev", False))
+        self.assertFalse(profiles.modified(text, DEV))
+        self.assertNotIn("kept by", profiles.block_text(text))
+
+    def test_switching_off_restores_the_original_file(self):
+        self.assertEqual(profiles.switch(self.former(), None).text, BASE)
+
+    def test_switching_writes_the_new_markers_only(self):
+        text = profiles.switch(self.former(), "prod", PROD).text
+        self.assertNotIn("Hosts Manager", text)
+        self.assertEqual(text, profiles.switch(BASE, "prod", PROD).text)
 
 
 class StoreTest(unittest.TestCase):

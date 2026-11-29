@@ -28,11 +28,11 @@ def icns(images):
 def build(out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    images = {size: (SOURCE / f"hosts-manager-{size}.png").read_bytes() for size in PNG_SIZES}
+    images = {size: (SOURCE / f"netaide-{size}.png").read_bytes() for size in PNG_SIZES}
     for size, data in images.items():
-        (out / f"hosts-manager-{size}.png").write_bytes(data)
-    (out / "hosts-manager.ico").write_bytes(ico([(s, images[s]) for s in (16, 32, 48, 256)]))
-    (out / "hosts-manager.icns").write_bytes(icns([(s, images[s]) for s in (128, 256, 512)]))
+        (out / f"netaide-{size}.png").write_bytes(data)
+    (out / "netaide.ico").write_bytes(ico([(s, images[s]) for s in (16, 32, 48, 256)]))
+    (out / "netaide.icns").write_bytes(icns([(s, images[s]) for s in (128, 256, 512)]))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hosts_manager import settings
+from netaide import settings
 
 
 class SettingsTest(unittest.TestCase):

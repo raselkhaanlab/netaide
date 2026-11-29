@@ -4,7 +4,7 @@ import sys
 import unittest
 from types import SimpleNamespace
 
-from hosts_manager import ports
+from netaide import ports
 
 
 class Gone(Exception):
@@ -189,8 +189,8 @@ class StopTest(unittest.TestCase):
             (FakeProcess(10, "launchd"), "darwin", "operating system"),
             (FakeProcess(10, user="root"), "linux", "another user"),
             (FakeProcess(10, denied={"create_time"}), "linux", "another user"),
-            (FakeProcess(998), "linux", "Hosts Manager"),
-            (FakeProcess(999), "linux", "Hosts Manager"),
+            (FakeProcess(998), "linux", "NetAide"),
+            (FakeProcess(999), "linux", "NetAide"),
         ):
             with self.subTest(pid=process.pid, name=process._name):
                 api = FakeApi([process], [socket_of(3000, pid=process.pid)])
@@ -275,7 +275,7 @@ class RemedyTest(unittest.TestCase):
                       [socket_of(1, pid=50), socket_of(2, pid=40)])
         src = source(api, keep=[50])
         for listener in src.listeners():
-            self.assertIn("Hosts Manager", src.refusal(listener, admin=True))
+            self.assertIn("NetAide", src.refusal(listener, admin=True))
 
 
 class AdminCommandTest(unittest.TestCase):

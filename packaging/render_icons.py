@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 PACKAGING = Path(__file__).resolve().parent
-PACKAGE = PACKAGING.parent / "src" / "hosts_manager"
+PACKAGE = PACKAGING.parent / "src" / "netaide"
 SIZES = (16, 32, 48, 64, 128, 256, 512)
 PACKAGE_SIZES = (64, 128)
 CANVAS = 1024
@@ -39,10 +39,10 @@ def _letters(fonts, m_weight, width, height):
     draw = ImageDraw.Draw(layer)
     big = ImageFont.truetype(str(fonts / "InterDisplay-Black.otf"), 700)
     small = ImageFont.truetype(str(fonts / f"InterDisplay-{m_weight}.otf"), 532)
-    draw.text((300, 1000), "H", font=big, fill=YELLOW, anchor="ls")
-    right = draw.textbbox((300, 1000), "H", font=big, anchor="ls")[2]
-    left = draw.textbbox((0, 0), "M", font=small, anchor="ls")[0]
-    draw.text((right + 30 - left, 1000), "M", font=small, fill=WHITE, anchor="ls")
+    draw.text((300, 1000), "N", font=big, fill=YELLOW, anchor="ls")
+    right = draw.textbbox((300, 1000), "N", font=big, anchor="ls")[2]
+    left = draw.textbbox((0, 0), "A", font=small, anchor="ls")[0]
+    draw.text((right + 30 - left, 1000), "A", font=small, fill=WHITE, anchor="ls")
     word = layer.crop(layer.getbbox())
     scale = min(width * CANVAS / word.width, height * CANVAS / word.height)
     return word.resize((round(word.width * scale), round(word.height * scale)), Image.LANCZOS)
@@ -71,7 +71,7 @@ def _writing(draw):
 
 
 def render(fonts, size):
-    # The thin M and the pen stroke vanish at the smallest sizes, which get a simpler drawing.
+    # The thin A and the pen stroke vanish at the smallest sizes, which get a simpler drawing.
     if size <= 32:
         m_weight, width, height, centre, writing = "SemiBold", .76, .50, .50, False
     else:
@@ -91,7 +91,7 @@ def main(fonts):
     out.mkdir(exist_ok=True)
     for size in SIZES:
         image = render(fonts, size)
-        image.save(out / f"hosts-manager-{size}.png", optimize=True)
+        image.save(out / f"netaide-{size}.png", optimize=True)
         if size in PACKAGE_SIZES:
             image.save(PACKAGE / f"icon-{size}.png", optimize=True)
 

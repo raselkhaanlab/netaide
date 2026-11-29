@@ -4,7 +4,7 @@ Bug reports and pull requests are welcome.
 
 ## Reporting a bug
 
-Include your operating system and version, the app version (`hosts-manager --version`), the steps,
+Include your operating system and version, the app version (`netaide --version`), the steps,
 what you expected and what happened. Remove private host names and addresses first.
 
 ## Making a change

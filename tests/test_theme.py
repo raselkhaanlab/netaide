@@ -1,7 +1,7 @@
 import time
 import unittest
 
-from hosts_manager import theme
+from netaide import theme
 
 
 class RoundedPixelsTest(unittest.TestCase):

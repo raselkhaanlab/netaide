@@ -257,7 +257,7 @@ class SettingsDialog(Dialog):
         about_button.pack(side="left", padx=(px(8), 0))
         self.controls["about"] = about_button
 
-        self._heading("Appearance", "Choose how Hosts Manager looks.")
+        self._heading("Appearance", "Choose how NetAide looks.")
         options = ttk.Frame(self.body, style="Surface.TFrame")
         options.pack(fill="x")
         options.columnconfigure((0, 1), weight=1, uniform="option")

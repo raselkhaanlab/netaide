@@ -196,7 +196,7 @@ class Ports:
         if self._protected(listener):
             return "This is part of the operating system and cannot be stopped here."
         if listener.pid in self._own():
-            return "This process runs Hosts Manager."
+            return "This process runs NetAide."
         other = self.remedy(listener, admin)
         if other:
             return other[0]

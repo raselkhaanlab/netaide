@@ -3,7 +3,7 @@
 from . import __version__
 
 VERSION = __version__
-NAME = "Hosts Manager"
+NAME = "NetAide"
 SUMMARY = (
     "A desktop toolkit that helps developers manage and troubleshoot local networking, from "
     "host mappings and DNS to connections and ports."

@@ -96,12 +96,12 @@ A profile is a saved list of `IP name [name...]` lines. One can be active at a t
 adds a marked block to the hosts file:
 
 ```
-# >>> Hosts Manager profile: dev
+# >>> NetAide profile: dev
 10.0.0.5    api.shop.test
-# <<< Hosts Manager profile
+# <<< NetAide profile
 ```
 
-A line of yours that names one of the same hosts is commented out with `# [Hosts Manager off]`,
+A line of yours that names one of the same hosts is commented out with `# [NetAide off]`,
 because the system would use it first; other names on that line keep working from inside the block.
 Switching to another profile or to **None** restores those lines exactly. `localhost` cannot be put
 in a profile. The active profile is read from the hosts file itself; changes made to the block by
@@ -183,7 +183,7 @@ step.
 
 ### Safety
 
-- The previous file is copied to `hosts.hosts-manager.bak`, next to the hosts file, before each
+- The previous file is copied to `hosts.netaide.bak`, next to the hosts file, before each
   save. It holds one version.
 - A symbolic link in place of the backup is replaced, never written through.
 - Nothing is saved if the file changed since the app last read it.
@@ -196,12 +196,15 @@ reset the app.
 
 | System | Folder (`history.json`, `settings.json`, `lookups.json`, `profiles.json`) |
 |--------|--------|
-| Linux | `~/.local/share/hosts-manager/` |
-| macOS | `~/Library/Application Support/HostsManager/` |
-| Windows | `%APPDATA%\HostsManager\` |
+| Linux | `~/.local/share/netaide/` |
+| macOS | `~/Library/Application Support/NetAide/` |
+| Windows | `%APPDATA%\NetAide\` |
 
 To use another file instead of the system hosts file, start the app with
-`hosts-manager --hosts-file path/to/file`.
+`netaide --hosts-file path/to/file`.
+
+If you used the app under its former name, Hosts Manager, your history, settings and profiles are
+copied to the new folder the first time NetAide starts. The old folder is left in place.
 
 ## Troubleshooting
 

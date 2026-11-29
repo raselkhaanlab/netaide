@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -26,11 +27,23 @@ def default_path(platform=sys.platform, environ=os.environ, home=None):
     home = home or Path.home()
     if platform == "win32":
         base = Path(environ.get("APPDATA") or home / "AppData/Roaming")
-        return base / "HostsManager" / "history.json"
+        return base / "NetAide" / "history.json"
     if platform == "darwin":
-        return home / "Library/Application Support/HostsManager/history.json"
+        return home / "Library/Application Support/NetAide/history.json"
     base = Path(environ.get("XDG_DATA_HOME") or home / ".local/share")
-    return base / "hosts-manager" / "history.json"
+    return base / "netaide" / "history.json"
+
+
+def adopt_former_data(folder, platform=sys.platform):
+    """Copy what was saved under the app's former name, the first time the new one starts."""
+    name = "HostsManager" if platform in ("win32", "darwin") else "hosts-manager"
+    former = folder.with_name(name)
+    if folder.exists() or not former.is_dir():
+        return
+    try:
+        shutil.copytree(former, folder)
+    except OSError:
+        pass
 
 
 def _key(ip, host):

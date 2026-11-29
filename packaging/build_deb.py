@@ -7,20 +7,22 @@ from pathlib import Path
 
 PACKAGING = Path(__file__).resolve().parent
 ROOT = PACKAGING.parent
-NAME = "hosts-manager"
+NAME = "netaide"
 
-PACKAGE = ROOT / "src" / "hosts_manager"
+PACKAGE = ROOT / "src" / "netaide"
 
 sys.path[:0] = [str(PACKAGE.parent), str(PACKAGING)]
 import make_icons  # noqa: E402
 
-from hosts_manager import __version__ as VERSION  # noqa: E402
+from netaide import __version__ as VERSION  # noqa: E402
 
 CONTROL = f"""Package: {NAME}
 Version: {VERSION}
 Section: admin
 Priority: optional
 Architecture: all
+Replaces: hosts-manager
+Conflicts: hosts-manager
 Depends: python3 (>= 3.10), python3-tk, python3-psutil (>= 5.9), pkexec | policykit-1
 Maintainer: Md Rasel Khan <mdraselkhanparla@gmail.com>
 Description: Manage and troubleshoot local networking
@@ -31,36 +33,36 @@ Description: Manage and troubleshoot local networking
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=Hosts Manager
+Name=NetAide
 GenericName=Hosts File Editor
 Comment=Manage hosts, DNS, connections and ports
-Exec=hosts-manager
-Icon=hosts-manager
+Exec=netaide
+Icon=netaide
 Terminal=false
 Categories=System;
 Keywords=hosts;dns;flush;block;ip;domain;network;profile;port;ssl;certificate;process;kill;
-StartupWMClass=Hostsmanager
+StartupWMClass=Netaide
 Actions=uninstall;
 
 [Desktop Action uninstall]
-Name=Uninstall Hosts Manager
-Exec=hosts-manager-uninstall
+Name=Uninstall NetAide
+Exec=netaide-uninstall
 """
 
 LAUNCHER = """#!/bin/sh
-exec /usr/bin/python3 -s -B /usr/share/hosts-manager/run.py "$@"
+exec /usr/bin/python3 -s -B /usr/share/netaide/run.py "$@"
 """
 
 UNINSTALLER = """#!/bin/sh
-pkexec /usr/bin/apt-get remove -y hosts-manager
+pkexec /usr/bin/apt-get remove -y netaide
 status=$?
 case $status in
-    0) message="Hosts Manager was removed. Your history and settings were kept." ;;
+    0) message="NetAide was removed. Your history and settings were kept." ;;
     126) exit 0 ;;
-    *) message="Hosts Manager could not be removed. Run: sudo apt remove hosts-manager" ;;
+    *) message="NetAide could not be removed. Run: sudo apt remove netaide" ;;
 esac
 if command -v notify-send >/dev/null; then
-    notify-send "Hosts Manager" "$message"
+    notify-send "NetAide" "$message"
 fi
 exit $status
 """

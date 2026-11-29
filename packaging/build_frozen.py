@@ -19,7 +19,7 @@ SOURCES = ROOT / "src"
 sys.path[:0] = [str(SOURCES), str(PACKAGING)]
 import make_icons  # noqa: E402
 
-from hosts_manager import __version__ as VERSION  # noqa: E402
+from netaide import __version__ as VERSION  # noqa: E402
 
 
 def run(*command):
@@ -30,8 +30,8 @@ def freeze(name, icon, *extra):
     scratch = WORK / "pyinstaller"
     # The metadata carries the licence that must accompany the bundled library.
     extra += ("--copy-metadata", "psutil")
-    for image in sorted((SOURCES / "hosts_manager").glob("*.png")):
-        extra += ("--add-data", f"{image}{os.pathsep}hosts_manager")
+    for image in sorted((SOURCES / "netaide").glob("*.png")):
+        extra += ("--add-data", f"{image}{os.pathsep}netaide")
     run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
         "--name", name, "--icon", icon, "--paths", SOURCES, "--distpath", DIST,
         "--workpath", scratch, "--specpath", scratch, *extra, PACKAGING / "entry.py")
@@ -49,17 +49,17 @@ def inno_setup():
 
 
 def windows(icons):
-    freeze("HostsManager", icons / "hosts-manager.ico")
+    freeze("NetAide", icons / "netaide.ico")
     run(inno_setup(), f"/DAppVersion={VERSION}", PACKAGING / "windows.iss")
 
 
 def macos(icons):
-    freeze("Hosts Manager", icons / "hosts-manager.icns",
-           "--osx-bundle-identifier", "com.mdraselkhan.hostsmanager")
+    freeze("NetAide", icons / "netaide.icns",
+           "--osx-bundle-identifier", "com.mdraselkhan.netaide")
     stage = WORK / "pkg"
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
-    shutil.copytree(DIST / "Hosts Manager.app", stage / "Hosts Manager.app", symlinks=True)
+    shutil.copytree(DIST / "NetAide.app", stage / "NetAide.app", symlinks=True)
     components = WORK / "component.plist"
     run("pkgbuild", "--analyze", "--root", stage, components)
     settings = plistlib.loads(components.read_bytes())
@@ -71,9 +71,9 @@ def macos(icons):
     # A package installs the app owned by the system, so user programs cannot edit the code
     # that later runs as administrator.
     run("pkgbuild", "--root", stage, "--component-plist", components,
-        "--identifier", "com.mdraselkhan.hostsmanager", "--version", VERSION,
+        "--identifier", "com.mdraselkhan.netaide", "--version", VERSION,
         "--install-location", "/Applications", "--ownership", "recommended",
-        DIST / f"HostsManager-{VERSION}-{machine}.pkg")
+        DIST / f"NetAide-{VERSION}-{machine}.pkg")
 
 
 if __name__ == "__main__":
