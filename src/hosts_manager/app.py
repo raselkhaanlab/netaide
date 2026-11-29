@@ -41,6 +41,10 @@ class App:
         self.lookup_record = None
         self.domain_text = tk.StringVar(root)
         self.port_text = tk.StringVar(root, "443")
+        self.ip_text = tk.StringVar(root)
+        self.filled_ip = ""
+        self.connection_record = None
+        self.last_dialog = None
         self.page = tk.StringVar(root, "hosts")
         self.recent = recent or history_store.RecentNames()
         self.resolve = resolver.lookup
@@ -270,6 +274,15 @@ class App:
             root.bind_class("TButton", key, press)
             root.bind_class("TRadiobutton", key, press)
 
+        def select_all(event):
+            event.widget.selection_range(0, "end")
+            event.widget.icursor("end")
+            return "break"
+
+        # Tk gives this a line-start meaning on some systems. The capital covers Caps Lock.
+        for key in ("a", "A"):
+            root.bind_class("TEntry", f"<{modifier}-{key}>", select_all)
+
     def show_shortcuts(self):
         key = self.modifier
         rows = (
@@ -280,6 +293,7 @@ class App:
             ("Delete", "Delete or unblock the selection"), (f"{key}R or F5", "Reload the file"),
             (f"{key}Shift+F", "Flush DNS"), (f"{key}+  and  {key}\u2212", "Change text size"),
             (f"{key}0", "Reset text size"), (f"{key},", "Open settings"),
+            (f"{key}A", "Select all text in a field"),
             ("Tab and Shift+Tab", "Move between controls"),
             ("F1", "Show this list"),
         )
@@ -595,9 +609,17 @@ class App:
         self._show()
 
     def _entry_dialog(self, title, originals=(), block=False, action=None):
-        return dialogs.EntryDialog(
+        self.last_dialog = dialogs.EntryDialog(
             self.theme, self.root, title, originals, self.submit, self.history,
             self.document.matches, block, action)
+        return self.last_dialog
+
+    def add_mapping(self, ip, host):
+        """Open the add form filled in, leaving the decision to save with the user."""
+        dialog = self.add_dialog()
+        if dialog:
+            (dialog.ipv6 if hosts_core.family(ip) == 6 else dialog.ipv4).set(ip)
+            dialog.host.set(host)
 
     def add_dialog(self):
         if not self.busy:

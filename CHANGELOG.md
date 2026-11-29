@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Search the port list by service name; wider port field and list
+- Ctrl+A (Cmd+A on macOS) selects all text in every field
+
+- Longer port list for the connection test, with everyday services first
+
+- Test a domain against an IP address of your choice before adding it to the hosts file
+
 - Connection test: port, TLS, certificate, HTTP status and time per step
 
 - New layout with Hosts and Domain tools tabs; Flush DNS moves to the bottom bar

@@ -31,7 +31,8 @@ class DropdownList:
     MAX_ROWS = 6
     ROW_HEIGHT = 38
 
-    def __init__(self, theme, anchor, on_choose):
+    def __init__(self, theme, anchor, on_choose, min_width=220):
+        self.min_width = min_width
         self.theme = theme
         self.anchor = anchor
         self.on_choose = on_choose
@@ -115,17 +116,18 @@ class DropdownList:
         space = above if upward else below
         self._visible = max(1, min(wanted, (space - 2) // self.row_height))
         height = self._visible * self.row_height + 2
-        self._width = max(anchor.winfo_width(), self.theme.px(220))
+        self._width = max(anchor.winfo_width(), self.theme.px(self.min_width))
         if x + self._width > window.winfo_width() - self.theme.px(30):
             x += anchor.winfo_width() - self._width
         x = max(0, x)
         y = top - gap - height if upward else bottom + gap
         self.panel.place(x=x, y=y, width=self._width, height=height)
         self.panel.lift()
+        # Packed afresh each time: a scrollbar added after the canvas would get no room.
+        self.canvas.pack_forget()
+        self.scrollbar.pack_forget()
         if self.scrollable():
             self.scrollbar.pack(side="right", fill="y")
-        else:
-            self.scrollbar.pack_forget()
         self.canvas.pack(side="left", fill="both", expand=True)
 
     def _fit(self, text, font, width):

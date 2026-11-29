@@ -41,6 +41,10 @@ def _is_ip(value: str) -> bool:
     return _parse_ip(value) is not None
 
 
+def is_valid_ip(value: str) -> bool:
+    return _is_ip(value.strip())
+
+
 def family(ip: str) -> int:
     return 6 if ":" in ip else 4
 

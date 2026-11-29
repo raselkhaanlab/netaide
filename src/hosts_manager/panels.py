@@ -11,7 +11,7 @@ from . import probe, resolver
 from . import settings as settings_store
 from .autocomplete import SuggestField
 from .dropdown import SelectButton
-from .hosts_core import HostsDocument, family, is_blocked
+from .hosts_core import HostsDocument, family, is_blocked, is_valid_ip, normalize_ip
 from .scrolling import ScrollFrame
 
 
@@ -36,6 +36,8 @@ class LookupPanel:
         self.detailing = False
         self.testing = False
         self.port = app.port_text
+        self.ip = app.ip_text
+        self.map_button = None
         self.timing = tk.StringVar(app.root)
         self.marked = []
         self.domain = app.domain_text
@@ -97,15 +99,25 @@ class LookupPanel:
 
         tester = ttk.Frame(content, style="Surface.TFrame")
         tester.pack(fill="x", pady=(px(10), 0))
-        ttk.Label(tester, text="Port", style="Field.TLabel").pack(side="left", padx=(0, px(8)))
-        self.port_field = SuggestField(theme, tester, self.port, self._ports)
-        self.port_field.entry.configure(width=10)
-        self.port_field.frame.pack(side="left")
-        self.port_field.entry.bind("<Return>", lambda _event: self.test_connection(), add="+")
+        # The two fields share whatever width the labels and the button leave.
+        tester.columnconfigure(1, weight=3)
+        tester.columnconfigure(3, weight=2)
+        ttk.Label(tester, text="IP", style="Field.TLabel").grid(row=0, column=0, padx=(0, px(8)))
+        self.ip_field = SuggestField(
+            theme, tester, self.ip, self._known_addresses, width=8, list_width=300)
+        self.ip_field.frame.grid(row=0, column=1, sticky="new")
+        self.ip_field.entry.bind("<Return>", lambda _event: self.test_connection(), add="+")
+        ttk.Label(tester, text="Port", style="Field.TLabel").grid(row=0, column=2, padx=px(8))
+        self.port_field = SuggestField(
+            theme, tester, self.port, self._ports, width=8, list_width=320)
+        self.port_field.frame.grid(row=0, column=3, sticky="new")
+        self.port_field.entry.bind("<Return>", lambda _event: self._port_return())
+        self.port_field.entry.bind(
+            "<KP_Enter>", lambda _event: self._port_return())
         self.test_button = ttk.Button(tester, text="Test connection",
                                       style="DialogSecondary.TButton",
                                       command=self.test_connection)
-        self.test_button.pack(side="left", padx=(px(8), 0))
+        self.test_button.grid(row=0, column=4, padx=(px(8), px(12)))
         self.connection_card = ttk.Frame(content, style="Surface.TFrame")
         self.connection_card.pack(fill="x")
         self.timing_label = ttk.Label(content, textvariable=self.timing, style="Hint.TLabel",
@@ -113,24 +125,38 @@ class LookupPanel:
         self._show_when_filled(self.timing, self.timing_label, after=self.connection_card,
                                pady=(px(6), 0))
 
+        self._watch(self.ip, lambda: self._update_buttons(), self.body)
+        self._watch(self.domain, lambda: self._domain_changed(), self.body)
+        ttk.Label(content, style="Hint.TLabel",
+                  text="Resolve fills in the first address. Choose another, or type your own "
+                       "to try it before adding it to the hosts file.").pack(
+            anchor="w", after=tester)
+
         record = app.lookup_record
         if record and record.pop("pending", False):
             record["source"] = [(record["label"], "Resolve again to see the DNS server.", None)]
         self._render()
 
+    def _watch(self, variable, action, widget):
+        """Run action when a variable changes, for as long as widget exists."""
+        def update(*_):
+            if widget.winfo_exists():
+                action()
+
+        trace = variable.trace_add("write", update)
+        # Some variables outlive this panel, so their traces have to go with its widgets.
+        widget.bind("<Destroy>", lambda event: event.widget is widget
+                    and variable.trace_remove("write", trace), add="+")
+
     def _show_when_filled(self, variable, label, **place):
         """Keep an empty line from taking space."""
-        def update(*_):
-            if not label.winfo_exists():
-                return
+        def update():
             if variable.get():
                 label.pack(anchor="w", **place)
             else:
                 label.pack_forget()
 
-        trace = variable.trace_add("write", update)
-        # The timing text outlives this panel, so its trace has to go with the label.
-        label.bind("<Destroy>", lambda _event: variable.trace_remove("write", trace), add="+")
+        self._watch(variable, update, label)
         update()
 
     def retheme(self, theme):
@@ -140,6 +166,8 @@ class LookupPanel:
         self.timeout_select.retheme(theme)
         self.port_field.dropdown.retheme(theme)
         self.port_field.button.configure(image=theme.chevron())
+        self.ip_field.dropdown.retheme(theme)
+        self.ip_field.button.configure(image=theme.chevron())
         self.scroll.retheme(theme)
         self._render()
 
@@ -147,6 +175,7 @@ class LookupPanel:
         self.field.close()
         self.timeout_select.dropdown.hide()
         self.port_field.close()
+        self.ip_field.close()
 
     def addresses(self):
         record = self.app.lookup_record
@@ -160,40 +189,48 @@ class LookupPanel:
             # An emptied frame keeps its old height unless it is told to shrink.
             card.configure(height=1)
         self.copy_buttons, self.server_copy, self.boxes, self.marked = [], None, [], []
+        self.map_button = None
         self.timing.set("")
-        record = self.app.lookup_record
         self._update_buttons()
-        if not record:
-            return
-        self.headline.set(record["headline"])
-        self.message.set(record["note"])
-        addresses = record["addresses"]
-        if addresses:
-            rows = [(f"IPv{family(a)}", a, a) for a in addresses[: self.ROWS]]
-            if len(addresses) > self.ROWS:
-                rows.append(("", f"and {len(addresses) - self.ROWS} more", None))
-            buttons = self._fill(self.address_card, "IP address", rows)
-            self.copy_buttons = [b for b in buttons if b]
-        buttons = self._fill(self.source_card, "Answered by", record["source"])
-        self.server_copy = next((b for b in buttons if b), None)
-        connection = record.get("connection")
-        if connection:
-            self._fill_connection(*connection)
+        record = self.app.lookup_record
+        if record:
+            self.headline.set(record["headline"])
+            self.message.set(record["note"])
+            addresses = record["addresses"]
+            if addresses:
+                rows = [(f"IPv{family(a)}", a, a) for a in addresses[: self.ROWS]]
+                if len(addresses) > self.ROWS:
+                    rows.append(("", f"and {len(addresses) - self.ROWS} more", None))
+                buttons = self._fill(self.address_card, "IP address", rows)
+                self.copy_buttons = [b for b in buttons if b]
+            buttons = self._fill(self.source_card, "Answered by", record["source"])
+            self.server_copy = next((b for b in buttons if b), None)
+        if self.app.connection_record:
+            self._fill_connection(**self.app.connection_record)
 
-    def _fill_connection(self, address, port, report):
+    def _fill_connection(self, host, address, port, report, own):
         timings = report.timings
         rows = [
             (row.label, row.value,
              None, row.ok, f"{timings[key]} ms" if (key := _timed(row.label)) in timings else "")
             for row in report.rows
         ]
-        self._fill(self.connection_card, f"Connection to {address} : {port}", rows,
-                   wrap=self.theme.px(480))
+        title = f"Connection to {address} : {port}"
+        if own:
+            title += "   \u00b7   your address"
+        self._fill(self.connection_card, title, rows, wrap=self.theme.px(480))
         record = self.app.lookup_record
-        steps = ([("DNS", record["millis"])] if record.get("millis") is not None else [])
+        steps = []
+        if not own and record and record.get("millis") is not None:
+            steps.append(("DNS", record["millis"]))
         steps += list(timings.items())
         if timings:
             self.timing.set("Time:   " + "   |   ".join(f"{n} {ms} ms" for n, ms in steps))
+        if own:
+            self.map_button = ttk.Button(
+                self.connection_card, text="Add to hosts", style="DialogPrimary.TButton",
+                command=lambda: self.app.add_mapping(address, host))
+            self.map_button.pack(anchor="e", pady=(self.theme.px(8), 0))
 
     def _fill(self, card, title, rows, wrap=None):
         colors, px = self.theme.colors, self.theme.px
@@ -280,33 +317,105 @@ class LookupPanel:
         except OSError:
             return HostsDocument("")
 
-    def _update_buttons(self):
+    def _resolved(self):
+        """Addresses from the last lookup that can be connected to."""
         record = self.app.lookup_record
-        reachable = bool(record) and any(not is_blocked(a) for a in record["addresses"])
+        return [a for a in record["addresses"] if not is_blocked(a)] if record else []
+
+    def _update_buttons(self):
         working = self.busy or self.testing
+        testable = bool(self.ip.get().strip() or self._resolved())
         self.resolve_button.state(["disabled" if working else "!disabled"])
-        self.test_button.state(["!disabled" if reachable and not working else "disabled"])
+        self.test_button.state(["!disabled" if testable and not working else "disabled"])
+
+    def _domain_changed(self):
+        """Keep a filled-in address only while the field still names the domain it came from."""
+        filled = self.app.filled_ip
+        if filled and self.ip.get() in (filled, ""):
+            try:
+                host = resolver.extract_host(self.domain.get())
+            except resolver.LookupFailed:
+                host = ""
+            record = self.app.lookup_record
+            self.ip.set(filled if record and record["host"] == host else "")
+        self._update_buttons()
+
+    def _fill_ip(self, address):
+        """Put a looked-up address in the IP field, replacing whatever was there."""
+        self.app.filled_ip = address
+        self.ip.set(address)
 
     def _ports(self, query):
+        needle = query.strip().lower()
         return [(str(port), name, None) for port, name in probe.PORTS
-                if query.strip() in str(port)]
+                if needle in str(port) or needle in name.lower()]
+
+    def _port_return(self):
+        """Enter picks the highlighted or first matching service; otherwise it starts the test."""
+        field = self.port_field
+        searching = not self.port.get().strip().isdigit()
+        if field.is_open() and (field.dropdown.highlighted >= 0 or searching):
+            field.choose(max(field.dropdown.highlighted, 0))
+        else:
+            field.close()
+            self.test_connection()
+        return "break"
+
+    def _use_service_name(self):
+        """Replace a typed service name with its number when only one port matches it."""
+        typed = self.port.get().strip()
+        if not typed or typed.isdigit():
+            return
+        matches = self._ports(typed)
+        if len(matches) != 1:
+            raise ValueError("Choose a service from the port list, or type a port number.")
+        self.port.set(matches[0][0])
+
+    def _known_addresses(self, query):
+        needle = query.strip().lower()
+        found = {a: "resolved" for a in self._resolved() if needle in a.lower()}
+        for address in self.app.history.suggest_ips(needle):
+            if not is_blocked(address):
+                found.setdefault(address, "from history")
+        return [(address, note, None) for address, note in list(found.items())[:50]]
+
+    def _target(self):
+        """(host, address, whether the user supplied it), or raise ValueError with the reason."""
+        try:
+            host = resolver.extract_host(self.domain.get())
+        except resolver.LookupFailed as error:
+            raise ValueError(str(error)) from error
+        typed = self.ip.get().strip()
+        resolved = self._resolved()
+        record = self.app.lookup_record
+        same_name = bool(record) and record["host"] == host
+        if not typed:
+            if not same_name or not resolved:
+                raise ValueError("Resolve the name first, or enter an IP address.")
+            return host, resolved[0], False
+        if not is_valid_ip(typed):
+            raise ValueError(f"'{typed}' is not a valid IP address.")
+        if is_blocked(typed):
+            raise ValueError(f"{typed} blocks a name, so there is nothing to connect to.")
+        known = {normalize_ip(a) for a in resolved} if same_name else set()
+        return host, typed, normalize_ip(typed) not in known
 
     def test_connection(self):
-        record = self.app.lookup_record
-        if self.busy or self.testing or not record:
+        if self.busy or self.testing:
             return
         self.port_field.close()
-        address = next((a for a in record["addresses"] if not is_blocked(a)), None)
-        if address is None:
-            return
+        self.ip_field.close()
         try:
+            host, address, own = self._target()
+            self._use_service_name()
             port = probe.parse_port(self.port.get())
         except ValueError as error:
             self.message.set(str(error))
             return
-        record.pop("connection", None)
+        self.app.connection_record = None
+        self.message.set("")
         self._render()
-        host, timeout, run = record["host"], self.app.settings.timeout, self.app.probe
+        timeout, run = self.app.settings.timeout, self.app.probe
         self.testing = True
         self._update_buttons()
         self.timing.set(f"Testing port {port}\u2026")
@@ -318,7 +427,9 @@ class LookupPanel:
             self.testing = False
             self.timing.set("")
             if finished and not error:
-                record["connection"] = (address, port, report)
+                self.app.connection_record = {
+                    "host": host, "address": address, "port": port, "report": report,
+                    "own": own}
                 self._render()
             else:
                 self.message.set(f"The connection test failed: {error}" if finished
@@ -333,9 +444,12 @@ class LookupPanel:
             return
         self.field.close()
         self.app.lookup_record = None
-        self._render()
+        self.app.connection_record = None
         self.headline.set("")
         self.message.set("")
+        if self.ip.get() == self.app.filled_ip:
+            self._fill_ip("")
+        self._render()
         try:
             host = resolver.extract_host(self.domain.get())
         except resolver.LookupFailed as error:
@@ -390,6 +504,8 @@ class LookupPanel:
                         else "Finding the DNS server…", None)],
             "pending": not local,
         }
+        reachable = self._resolved()
+        self._fill_ip(reachable[0] if reachable else "")
         self._render()
         if not local:
             self._find_server(host, came_from, timeout)

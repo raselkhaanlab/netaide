@@ -155,6 +155,7 @@ If Tkinter is missing:
 | Re-read the file | **Reload** |
 | See where a domain points | **Domain tools** tab, type a name or paste a URL, then **Resolve** |
 | Test the server | after resolving, pick a port and choose **Test connection** |
+| Try an address before mapping it | type the domain and the IP, **Test connection**, then **Add to hosts** |
 | Version and contact | **About**, at the top or in Settings |
 
 While editing, clearing one address removes that line. Blocking a host that is blocked for one
@@ -171,6 +172,7 @@ On macOS use Cmd in place of Ctrl.
 | Ctrl+N | Add an entry |
 | Ctrl+B | Block a host |
 | Ctrl+F | Search |
+| Ctrl+A | Select all text in a field |
 | Ctrl+L | Check a domain |
 | Ctrl+1, Ctrl+2 | Hosts tab, Domain tools tab |
 | Enter | Edit the selected row |
@@ -183,11 +185,14 @@ On macOS use Cmd in place of Ctrl.
 
 ## How it works
 
-**Test connection** connects to the first resolved address and presents the domain name to it. Ports
-443 and 8443 check TCP, TLS, the certificate and HTTP; 80 and 8080 check TCP and HTTP; other ports
-check TCP only. It sends one `HEAD /` request, does not follow redirects, and sends nothing over a
-connection whose certificate is not trusted. Blocked names are never contacted. Everything uses the
-Python standard library, and proxies are not used.
+**Test connection** connects to the address in the IP field and presents the domain name to it.
+Resolving fills in the first address and the field lists all of them. The port list can be searched
+by number or service name. With your own address nothing
+in the hosts file changes, so you can check a server before mapping the name to it; **Add to hosts**
+then opens the add form filled in. Ports 443 and 8443 check TCP, TLS, the certificate and HTTP; 80
+and 8080 check TCP and HTTP; other ports check TCP only. It sends one `HEAD /` request, does not
+follow redirects, and sends nothing over a connection whose certificate is not trusted. Blocked
+names are never contacted. Everything uses the Python standard library, and proxies are not used.
 
 **Check domain**, on the Domain tools tab, asks the operating system's own resolver, the same call other programs use, so the
 hosts file and the system DNS cache apply. No external tool or web service is involved; looking up

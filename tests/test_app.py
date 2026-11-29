@@ -505,7 +505,8 @@ class AppTest(unittest.TestCase):
         self.assertEqual([w for w in children if isinstance(w, ttk.Frame)], [self.app.view])
         panels = [w for w in children if type(w) is tk.Frame]
         lookup = self.app.lookup
-        current = (self.app.family_select, lookup.field, lookup.timeout_select, lookup.port_field)
+        current = (self.app.family_select, lookup.field, lookup.timeout_select, lookup.port_field,
+                   lookup.ip_field)
         self.assertCountEqual(panels, [control.dropdown.panel for control in current])
 
     def test_settings_keeps_keyboard_focus_on_the_pressed_control(self):
@@ -1125,6 +1126,242 @@ class AppTest(unittest.TestCase):
         self.assertTrue(panel.timing_label.winfo_manager())
         if self.root.winfo_screenheight() >= panel.theme.px(760) + 120:
             self.assertFalse(panel.scroll.scrollable())
+
+    def typed(self, domain, ip, port="443"):
+        self.calls = []
+        self.app.probe = lambda *args: self.calls.append(args) or self.report()
+        panel = self.app.open_lookup()
+        panel.domain.set(domain)
+        panel.ip.set(ip)
+        panel.port.set(port)
+        return panel
+
+    def card_text(self, panel):
+        return " | ".join(self.about_texts(panel.connection_card))
+
+    def test_own_address_can_be_tested_without_resolving(self):
+        panel = self.typed("https://New.test/x", " 10.0.0.7 ")
+        self.assertFalse(panel.test_button.instate(["disabled"]))
+        self.run_connection(panel)
+        self.assertEqual(self.calls, [("new.test", "10.0.0.7", 443, 5)])
+        self.assertIn("10.0.0.7 : 443", self.card_text(panel))
+        self.assertIn("your address", self.card_text(panel))
+        self.assertIsNotNone(panel.map_button)
+        self.assertNotIn("DNS", panel.timing.get())
+
+    def test_own_address_wins_over_the_resolved_one(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+        self.app.probe = lambda *args: self.report()
+        panel.ip.set("2001:db8::9")
+        self.run_connection(panel)
+        self.assertIn("2001:db8::9", self.card_text(panel))
+        self.assertIsNotNone(panel.map_button)
+        panel.ip.set("93.184.0.1")
+        self.run_connection(panel)
+        self.assertNotIn("your address", self.card_text(panel))
+        self.assertIsNone(panel.map_button)
+        self.assertIn("DNS", panel.timing.get())
+
+    def test_bad_or_blocked_own_address_is_never_contacted(self):
+        for address, words in (("10.0.0", "not a valid IP"), ("host.test", "not a valid IP"),
+                               ("0.0.0.0", "blocks a name"), ("::", "blocks a name")):
+            with self.subTest(address=address):
+                panel = self.typed("a.test", address)
+                panel.test_connection()
+                self.assertIn(words, panel.message.get())
+                self.assertEqual(self.calls, [])
+
+    def test_testing_needs_a_valid_domain(self):
+        panel = self.typed("two words", "10.0.0.7")
+        panel.test_connection()
+        self.assertIn("not a valid domain", panel.message.get())
+        self.assertEqual(self.calls, [])
+
+    def test_resolved_address_is_not_used_for_a_different_domain(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+        calls = []
+        self.app.probe = lambda *args: calls.append(args) or self.report()
+        panel.domain.set("other.test")
+        panel.test_connection()
+        self.assertIn("Resolve", panel.message.get())
+        self.assertEqual(calls, [])
+
+    def test_add_to_hosts_opens_a_filled_form_and_saves_nothing_itself(self):
+        before = self.system.content
+        for address, field in (("10.0.0.7", "ipv4"), ("2001:db8::9", "ipv6")):
+            with self.subTest(address=address):
+                panel = self.typed("new.test", address)
+                self.run_connection(panel)
+                panel.map_button.invoke()
+                dialog = self.app.last_dialog
+                self.assertEqual(
+                    (getattr(dialog, field).get(), dialog.host.get()), (address, "new.test"))
+                dialog.close()
+        self.assertEqual(self.system.content, before)
+
+    def test_address_suggestions_come_from_the_lookup_and_history(self):
+        self.app.history.record([("add", "10.9.9.9", "db.test"), ("block", "0.0.0.0", "x.test")])
+        panel = self.check("example.test", ["93.184.0.1", "10.9.9.9"])
+        panel.ip_field.open("")
+        self.assertEqual(panel.ip_field.values(), ["93.184.0.1", "10.9.9.9"])
+
+    def test_own_address_result_survives_a_rebuild(self):
+        panel = self.typed("new.test", "10.0.0.7")
+        self.run_connection(panel)
+        self.app.set_appearance(zoom=115)
+        self.assertIn("10.0.0.7", self.card_text(self.app.lookup))
+        self.assertEqual(self.app.lookup.ip.get(), "10.0.0.7")
+        self.assertIsNotNone(self.app.lookup.map_button)
+
+    def test_resolving_fills_the_ip_field_and_lists_every_answer(self):
+        addresses = ["93.184.0.1", "93.184.0.2", "93.184.0.3", "2001:db8::1", "2001:db8::2"]
+        panel = self.check("example.test", addresses)
+        self.assertEqual(panel.ip.get(), "93.184.0.1")
+        panel.ip_field.toggle()
+        self.assertEqual(panel.ip_field.values(), addresses)
+        panel.ip_field.choose(3)
+        calls = []
+        self.app.probe = lambda *args: calls.append(args) or self.report()
+        self.run_connection(panel)
+        self.assertEqual(calls[0][1], "2001:db8::1")
+        self.assertIsNone(panel.map_button)
+
+    def test_filled_ip_never_carries_over_to_another_domain(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+        panel.domain.set("other.test")
+        self.assertEqual(panel.ip.get(), "")
+        panel.domain.set("https://example.test/page")
+        self.assertEqual(panel.ip.get(), "93.184.0.1")
+        panel = self.check("other.test", ["93.184.0.9"])
+        self.assertEqual(panel.ip.get(), "93.184.0.9")
+
+    def test_typed_ip_stays_while_the_domain_is_edited(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+        panel.ip.set("10.0.0.7")
+        panel.domain.set("other.test")
+        self.assertEqual(panel.ip.get(), "10.0.0.7")
+
+    def test_nothing_to_fill_when_blocked_or_not_found(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+
+        def fail(host):
+            raise resolver.LookupFailed("No address found for this name.")
+
+        panel = self.check("missing.test", fail)
+        self.assertEqual(panel.ip.get(), "")
+        self.load("0.0.0.0 ads.test\n")
+        panel = self.check("ads.test", ["0.0.0.0"])
+        self.assertEqual(panel.ip.get(), "")
+
+    def test_port_list_is_searchable_by_name_or_number(self):
+        panel = self.app.open_lookup()
+        field = panel.port_field
+        for typed, expected in (("sql", ["5432", "3306", "1433"]), ("KAFKA", ["9092"]),
+                                ("5432", ["5432"]), ("smtp", ["25", "465", "587", "2525"])):
+            with self.subTest(typed=typed):
+                panel.port.set(typed)
+                field.typed()
+                self.assertEqual(field.values(), expected)
+        field.toggle()
+        field.toggle()
+        self.assertEqual(len(field.values()), len(probe.PORTS))
+
+    def test_enter_picks_the_first_matching_service_without_testing(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+        calls = []
+        self.app.probe = lambda *args: calls.append(args) or self.report()
+        self.root.deiconify()
+        panel.port_field.entry.focus_force()
+        self.root.update()
+        panel.port.set("kafka")
+        panel.port_field.typed()
+        panel.port_field.entry.event_generate("<Return>")
+        self.root.update()
+        self.assertEqual((panel.port.get(), calls), ("9092", []))
+        panel.port_field.entry.event_generate("<Return>")
+        self.wait_for(lambda: calls and not panel.testing)
+        self.assertEqual(calls[0][2], 9092)
+
+    def test_a_service_name_naming_one_port_can_be_tested(self):
+        panel = self.check("example.test", ["93.184.0.1"])
+        calls = []
+        self.app.probe = lambda *args: calls.append(args) or self.report()
+        panel.port.set("Redis")
+        self.run_connection(panel)
+        self.assertEqual((panel.port.get(), calls[0][2]), ("6379", 6379))
+        panel.port.set("sql")
+        panel.test_connection()
+        self.assertIn("Choose", panel.message.get())
+        self.assertEqual(len(calls), 1)
+
+    def test_port_field_and_list_are_wide_enough_for_service_names(self):
+        self.root.deiconify()
+        panel = self.app.open_lookup()
+        panel.port_field.toggle()
+        self.root.update()
+        self.assertGreaterEqual(panel.port_field.dropdown.panel.winfo_width(), panel.theme.px(300))
+        self.assertGreaterEqual(panel.port_field.entry.winfo_width(), panel.theme.px(170))
+
+    def test_scrollbar_is_still_there_when_a_list_is_opened_again(self):
+        self.root.deiconify()
+        field = self.app.open_lookup().port_field
+        for attempt in range(3):
+            # A short list has no scrollbar; the long one opened after it needs it back.
+            field.open("kafka")
+            self.root.update()
+            field.open("")
+            self.root.update()
+            with self.subTest(attempt=attempt):
+                self.assertGreater(field.dropdown.scrollbar.winfo_width(), 1)
+                self.assertTrue(field.dropdown.scrollbar.winfo_ismapped())
+            field.close()
+            self.root.update()
+
+    def test_test_button_fits_the_smallest_window(self):
+        self.root.deiconify()
+        for zoom in (100, 130):
+            with self.subTest(zoom=zoom):
+                if zoom != 100:
+                    self.app.set_appearance(zoom=zoom)
+                panel = self.app.open_lookup()
+                self.root.geometry("x".join(map(str, self.root.minsize())))
+                self.settle_window()
+                button = panel.test_button
+                self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+                self.assertLessEqual(
+                    button.winfo_rootx() + button.winfo_width(),
+                    panel.scroll.canvas.winfo_rootx() + panel.scroll.canvas.winfo_width())
+
+    def select_all_works(self, entry):
+        entry.delete(0, "end")
+        entry.insert(0, "some.text")
+        entry.icursor(2)
+        entry.focus_force()
+        self.root.update()
+        modifier = "Command" if self.root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        for key in ("a", "A"):
+            entry.selection_clear()
+            entry.event_generate(f"<{modifier}-{key}>")
+            self.root.update()
+            self.assertTrue(entry.selection_present())
+            self.assertEqual((entry.index("sel.first"), entry.index("sel.last")), (0, 9))
+
+    def test_select_all_in_every_field_of_the_main_window(self):
+        self.root.deiconify()
+        with self.subTest("search"):
+            self.select_all_works(self.app.search_field)
+        panel = self.app.open_lookup()
+        for name in ("field", "ip_field", "port_field"):
+            with self.subTest(name):
+                self.select_all_works(getattr(panel, name).entry)
+
+    def test_select_all_in_dialog_fields(self):
+        self.root.deiconify()
+        dialog = self.app.add_dialog()
+        for name in ("ipv4_field", "ipv6_field", "host_field"):
+            with self.subTest(name):
+                self.select_all_works(getattr(dialog, name).entry)
+        dialog.close()
 
     def settle_window(self):
         end = time.time() + 0.6
