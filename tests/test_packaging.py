@@ -158,6 +158,47 @@ class DebTest(unittest.TestCase):
         for size in (64, 128):
             self.assertTrue((package / f"icon-{size}.png").exists())
 
+    def test_menu_icon_offers_uninstall(self):
+        entry = configparser.ConfigParser(interpolation=None)
+        entry.read(self.tree / "usr/share/applications/hosts-manager.desktop")
+        self.assertEqual(entry["Desktop Entry"]["actions"], "uninstall;")
+        action = entry["Desktop Action uninstall"]
+        self.assertEqual(action["name"], "Uninstall Hosts Manager")
+        self.assertEqual(action["exec"], "hosts-manager-uninstall")
+        script = self.tree / "usr/bin/hosts-manager-uninstall"
+        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+
+    def uninstall_with(self, pkexec_status):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder, "log")
+            for name, body in (
+                ("pkexec", f'echo "pkexec $*" >> "{log}"\nexit {pkexec_status}'),
+                ("notify-send", f'echo "notify $*" >> "{log}"'),
+            ):
+                fake = Path(folder, name)
+                fake.write_text(f"#!/bin/sh\n{body}\n")
+                fake.chmod(0o755)
+            result = subprocess.run(
+                ["/bin/sh", self.tree / "usr/bin/hosts-manager-uninstall"],
+                env={"PATH": folder}, capture_output=True)
+            return result.returncode, log.read_text().splitlines()
+
+    def test_uninstall_removes_only_this_package_and_says_so(self):
+        status, lines = self.uninstall_with(0)
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[0], "pkexec /usr/bin/apt-get remove -y hosts-manager")
+        self.assertIn("was removed", lines[1])
+        self.assertIn("kept", lines[1])
+
+    def test_cancelled_uninstall_stays_quiet(self):
+        status, lines = self.uninstall_with(126)
+        self.assertEqual((status, len(lines)), (0, 1))
+
+    def test_failed_uninstall_explains_what_to_do(self):
+        status, lines = self.uninstall_with(100)
+        self.assertEqual(status, 100)
+        self.assertIn("sudo apt remove hosts-manager", lines[1])
+
     def test_installed_copy_starts(self):
         result = subprocess.run(
             [sys.executable, "-s", "-B", self.tree / "usr/share/hosts-manager/run.py",

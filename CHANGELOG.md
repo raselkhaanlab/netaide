@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Linux: uninstall from the menu or dock icon
+
 - New logo
 
 - About window with the version, developer contacts and license; smaller footer credit

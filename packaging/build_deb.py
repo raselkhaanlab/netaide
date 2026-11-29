@@ -38,10 +38,29 @@ Terminal=false
 Categories=System;
 Keywords=hosts;dns;flush;block;ip;domain;network;
 StartupWMClass=Hostsmanager
+Actions=uninstall;
+
+[Desktop Action uninstall]
+Name=Uninstall Hosts Manager
+Exec=hosts-manager-uninstall
 """
 
 LAUNCHER = """#!/bin/sh
 exec /usr/bin/python3 -s -B /usr/share/hosts-manager/run.py "$@"
+"""
+
+UNINSTALLER = """#!/bin/sh
+pkexec /usr/bin/apt-get remove -y hosts-manager
+status=$?
+case $status in
+    0) message="Hosts Manager was removed. Your history and settings were kept." ;;
+    126) exit 0 ;;
+    *) message="Hosts Manager could not be removed. Run: sudo apt remove hosts-manager" ;;
+esac
+if command -v notify-send >/dev/null; then
+    notify-send "Hosts Manager" "$message"
+fi
+exit $status
 """
 
 
@@ -59,6 +78,7 @@ def build(out):
         share = tree / "usr/share"
         _write(tree / "DEBIAN/control", CONTROL)
         _write(tree / "usr/bin" / NAME, LAUNCHER, 0o755)
+        _write(tree / "usr/bin" / f"{NAME}-uninstall", UNINSTALLER, 0o755)
         _write(share / NAME / "run.py", (PACKAGING / "entry.py").read_bytes())
         for module in sorted([*PACKAGE.glob("*.py"), *PACKAGE.glob("*.png")]):
             _write(share / NAME / PACKAGE.name / module.name, module.read_bytes())
