@@ -13,6 +13,14 @@ from . import privileged
 
 WINDOWS_CANCELLED = 1223
 HELPER_FLAG = "--helper"
+# Installed by the Linux package. A polkit policy names these two programs, which is how the
+# password prompt can say what NetAide is asking for.
+INSTALLED_APP = Path("/usr/share/netaide")
+HELPER_FOLDER = Path("/usr/libexec/netaide")
+HOSTS_HELPER = "netaide-hosts-helper"
+PORTS_HELPER = "netaide-ports-helper"
+HOSTS_PROMPT = "NetAide needs administrator rights to change the hosts file or flush DNS"
+PORTS_PROMPT = "NetAide needs administrator rights to see or stop programs that use ports"
 # Read once at start, so editing the file while the app runs cannot change what runs as
 # administrator. A packaged app has no source file to read.
 _HELPER_SOURCE = (
@@ -57,17 +65,29 @@ def _applescript_string(value):
     return f'"{escaped}"'
 
 
+def installed_helper(name):
+    """The helper program of an installed package, or None when running any other way."""
+    path = HELPER_FOLDER / name
+    if Path(__file__).resolve().is_relative_to(INSTALLED_APP) and path.is_file():
+        return str(path)
+    return None
+
+
 def helper_command(args):
     # A packaged app has neither a separate Python nor source files, so it re-runs itself.
     if getattr(sys, "frozen", False):
         return [sys.executable, HELPER_FLAG, *args]
+    helper = installed_helper(HOSTS_HELPER)
+    if helper:
+        return [helper, *args]
     return [sys.executable, "-I", "-c", _HELPER_SOURCE, *args]
 
 
-def elevated_command(argv, platform, which=shutil.which):
+def elevated_command(argv, platform, which=shutil.which, prompt=HOSTS_PROMPT):
     if platform == "darwin":
         shell = _applescript_string(shlex.join(argv))
-        return ["osascript", "-e", f"do shell script {shell} with administrator privileges"]
+        return ["osascript", "-e", f"do shell script {shell} with prompt "
+                f"{_applescript_string(prompt)} with administrator privileges"]
     pkexec = which("pkexec")
     if not pkexec:
         raise SystemOpError(

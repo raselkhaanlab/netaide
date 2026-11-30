@@ -21,6 +21,7 @@
 
 ### Changed
 
+- The password prompt on Linux and macOS says that NetAide is asking, and what for
 - New layout with Hosts, Domain tools, Profiles and Ports tabs; Flush DNS is in the bottom bar
 - New colours: emerald in light mode, yellow in dark and high contrast modes, with the focus
   ring matching each

@@ -15,6 +15,14 @@ sys.path[:0] = [str(PACKAGE.parent), str(PACKAGING)]
 import make_icons  # noqa: E402
 
 from netaide import __version__ as VERSION  # noqa: E402
+from netaide.system_ops import (  # noqa: E402
+    HELPER_FOLDER,
+    HOSTS_HELPER,
+    HOSTS_PROMPT,
+    INSTALLED_APP,
+    PORTS_HELPER,
+    PORTS_PROMPT,
+)
 
 CONTROL = f"""Package: {NAME}
 Version: {VERSION}
@@ -68,6 +76,52 @@ exit $status
 """
 
 
+# -I keeps the caller's environment and folders out; -B writes no cache files as root.
+HELPER = """#!/usr/bin/python3 -IB
+import sys
+
+sys.path.insert(0, "{app}")
+
+from netaide import {module}
+
+sys.exit({module}.main(sys.argv[1:]))
+"""
+
+HELPERS = (
+    (HOSTS_HELPER, "privileged", "hosts", "Change the hosts file and flush DNS", HOSTS_PROMPT),
+    (PORTS_HELPER, "ports", "ports", "See or stop programs that use ports", PORTS_PROMPT),
+)
+
+ACTION = """  <action id="com.mdraselkhan.netaide.{key}">
+    <description>{description}</description>
+    <message>{message}</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">{path}</annotate>
+  </action>
+"""
+
+POLICY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Md Rasel Khan</vendor>
+  <vendor_url>https://github.com/raselkhaanlab/netaide</vendor_url>
+  <icon_name>netaide</icon_name>
+{actions}</policyconfig>
+"""
+
+
+def policy():
+    return POLICY.format(actions="".join(
+        ACTION.format(key=key, description=description, message=message,
+                      path=(HELPER_FOLDER / name).as_posix())
+        for name, _module, key, description, message in HELPERS))
+
+
 def _write(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
@@ -86,6 +140,10 @@ def build(out):
         _write(share / NAME / "run.py", (PACKAGING / "entry.py").read_bytes())
         for module in sorted([*PACKAGE.glob("*.py"), *PACKAGE.glob("*.png")]):
             _write(share / NAME / PACKAGE.name / module.name, module.read_bytes())
+        for name, module, *_prompt in HELPERS:
+            script = HELPER.format(app=INSTALLED_APP.as_posix(), module=module)
+            _write(tree / HELPER_FOLDER.relative_to("/") / name, script, 0o755)
+        _write(share / "polkit-1/actions/com.mdraselkhan.netaide.policy", policy())
         _write(share / "applications" / f"{NAME}.desktop", DESKTOP)
         icons = Path(folder, "icons")
         make_icons.build(icons)

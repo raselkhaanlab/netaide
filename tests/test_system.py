@@ -10,7 +10,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from netaide import privileged, system_ops
+from netaide import ports_admin, privileged, system_ops
 
 
 def digest(data):
@@ -184,6 +184,49 @@ class PathTest(unittest.TestCase):
         )
 
 
+class InstalledHelperTest(unittest.TestCase):
+    """The Linux package ships helper programs so the password prompt can name the app."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.app = Path(folder.name, "share").resolve()
+        self.helpers = Path(folder.name, "libexec")
+        self.helpers.mkdir()
+        for name in (system_ops.HOSTS_HELPER, system_ops.PORTS_HELPER):
+            (self.helpers / name).write_text("#!/bin/sh\n")
+        patches = (
+            mock.patch.object(system_ops, "INSTALLED_APP", self.app),
+            mock.patch.object(system_ops, "HELPER_FOLDER", self.helpers),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def installed(self):
+        module = self.app / "netaide" / "system_ops.py"
+        return mock.patch.object(system_ops, "__file__", str(module))
+
+    def test_the_installed_app_runs_its_installed_helpers(self):
+        with self.installed():
+            self.assertEqual(
+                system_ops.helper_command(["flush"]),
+                [str(self.helpers / system_ops.HOSTS_HELPER), "flush"])
+            self.assertEqual(
+                ports_admin.helper_command(["list"]),
+                [str(self.helpers / system_ops.PORTS_HELPER), "list"])
+
+    def test_a_run_from_source_keeps_its_own_code(self):
+        self.assertEqual(system_ops.helper_command(["flush"])[:3], [sys.executable, "-I", "-c"])
+        self.assertEqual(ports_admin.helper_command(["list"])[:3], [sys.executable, "-I", "-c"])
+
+    def test_without_the_helper_file_the_source_is_used(self):
+        (self.helpers / system_ops.HOSTS_HELPER).unlink()
+        with self.installed():
+            self.assertEqual(
+                system_ops.helper_command(["flush"])[:3], [sys.executable, "-I", "-c"])
+
+
 class ElevationTest(unittest.TestCase):
     def test_linux_uses_pkexec(self):
         command = system_ops.elevated_command(["py", "-c", "x"], "linux", lambda n: "/usr/bin/" + n)
@@ -201,7 +244,9 @@ class ElevationTest(unittest.TestCase):
         script = command[2]
         self.assertNotIn("\n", script)
         self.assertTrue(script.startswith('do shell script "py -c '))
-        self.assertTrue(script.endswith("'/my dir/f'\" with administrator privileges"))
+        self.assertTrue(script.endswith(
+            "'/my dir/f'\" with prompt \"NetAide needs administrator rights to change the hosts "
+            "file or flush DNS\" with administrator privileges"))
         self.assertIn('a = \\"b\\\\n\\"\\nc', script)
 
 

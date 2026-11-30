@@ -24,4 +24,9 @@ system services, the app, and a process number that now belongs to another progr
 of other users, which can contain secrets, are shown on screen and never saved. On Windows the
 helper returns its answer over a connection on this computer.
 
+The Linux package installs both helpers as root-owned programs in `/usr/libexec/netaide/`, named
+by a polkit policy so that the password prompt says what is asked for. The policy asks for an
+administrator password every time. A run from source passes the helper's code on the command line
+instead, and the prompt shows that command.
+
 Only the latest release receives fixes.

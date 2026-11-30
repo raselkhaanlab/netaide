@@ -28,6 +28,9 @@ _HELPER_SOURCE = (
 def helper_command(args):
     if getattr(sys, "frozen", False):
         return [sys.executable, HELPER_FLAG, *args]
+    helper = system_ops.installed_helper(system_ops.PORTS_HELPER)
+    if helper:
+        return [helper, *args]
     return [sys.executable, "-I", "-c", _HELPER_SOURCE, *args]
 
 
@@ -76,7 +79,7 @@ def launch(argv, platform=sys.platform):
     if platform == "win32":
         return windows_launch(argv, lambda full: system_ops.launch(full, platform))
     if not system_ops.is_admin():
-        argv = system_ops.elevated_command(argv, platform)
+        argv = system_ops.elevated_command(argv, platform, prompt=system_ops.PORTS_PROMPT)
     result = subprocess.run(argv, capture_output=True, text=True, errors="replace")
     return result.returncode, result.stdout, result.stderr
 

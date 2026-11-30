@@ -1,5 +1,6 @@
 import configparser
 import importlib.util
+import json
 import plistlib
 import shutil
 import struct
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 from netaide import __version__, app, privileged, system_ops
 
@@ -213,6 +215,54 @@ class DebTest(unittest.TestCase):
         status, lines = self.uninstall_with(100)
         self.assertEqual(status, 100)
         self.assertIn("sudo apt remove netaide", lines[1])
+
+    def policy(self):
+        path = self.tree / "usr/share/polkit-1/actions/com.mdraselkhan.netaide.policy"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        return ElementTree.parse(path).getroot()
+
+    def test_password_prompt_names_the_app_for_each_helper(self):
+        found = {}
+        for action in self.policy().findall("action"):
+            note = action.find("annotate")
+            self.assertEqual(note.get("key"), "org.freedesktop.policykit.exec.path")
+            found[note.text] = action.findtext("message")
+            # The same rule as plain pkexec: an administrator password every time.
+            self.assertEqual(
+                {item.tag: item.text for item in action.find("defaults")},
+                dict.fromkeys(("allow_any", "allow_inactive", "allow_active"), "auth_admin"))
+        self.assertEqual(found, {
+            "/usr/libexec/netaide/netaide-hosts-helper":
+                "NetAide needs administrator rights to change the hosts file or flush DNS",
+            "/usr/libexec/netaide/netaide-ports-helper":
+                "NetAide needs administrator rights to see or stop programs that use ports",
+        })
+        self.assertEqual(self.policy().findtext("icon_name"), "netaide")
+
+    def run_helper(self, name, *arguments):
+        """Run an installed helper, pointed at the unpacked package instead of /usr/share."""
+        helper = self.tree / "usr/libexec/netaide" / name
+        self.assertEqual(helper.stat().st_mode & 0o777, 0o755)
+        text = helper.read_text()
+        self.assertTrue(text.startswith("#!/usr/bin/python3 -IB\n"))
+        moved = self.folder / name
+        moved.write_text(text.replace("/usr/share/netaide", str(self.tree / "usr/share/netaide")))
+        return subprocess.run(
+            ["/usr/bin/python3", "-IB", moved, *arguments], capture_output=True, text=True)
+
+    def test_installed_hosts_helper_refuses_other_files(self):
+        result = self.run_helper(
+            "netaide-hosts-helper", "apply", str(self.folder / "x"), "y", "a", "b")
+        self.assertEqual(result.returncode, privileged.FORBIDDEN, result.stderr)
+
+    @unittest.skipUnless(
+        subprocess.run(["/usr/bin/python3", "-I", "-c", "import psutil"],
+                       capture_output=True).returncode == 0
+        if Path("/usr/bin/python3").exists() else False, "needs the system psutil")
+    def test_installed_ports_helper_answers(self):
+        result = self.run_helper("netaide-ports-helper", "list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("listeners", json.loads(result.stdout))
 
     def test_installed_copy_starts(self):
         result = subprocess.run(
