@@ -1,10 +1,26 @@
 from __future__ import annotations
 
+import base64
 import tkinter as tk
 from functools import lru_cache
 from math import hypot
 from tkinter import font as tkfont
 from tkinter import ttk
+
+
+def load_image(master, path):
+    """A PhotoImage from a PNG file, read here and handed to Tk as data."""
+    data = base64.b64encode(path.read_bytes())
+    try:
+        return tk.PhotoImage(master=master, data=data)
+    except tk.TclError as error:
+        # Tk has been seen to fail with an empty message, so say all that is known.
+        try:
+            details = master.tk.eval("set errorInfo")
+        except tk.TclError:
+            details = ""
+        raise tk.TclError(f"Cannot show {path.name}: {error} {details}".strip()) from error
+
 
 PALETTES = {
     "light": {

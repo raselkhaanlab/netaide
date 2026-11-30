@@ -8,6 +8,7 @@ from tkinter import ttk
 from . import about
 from .autocomplete import SuggestField
 from .hosts_core import BLOCK_ADDRESSES, family, is_blocked
+from .theme import load_image
 
 ACTIONS = {"add": "added", "edit": "edited", "block": "blocked", "unblock": "unblocked"}
 THEME_NOTES = {
@@ -316,7 +317,7 @@ class AboutDialog(Dialog):
         header.pack(fill="x")
         icon = Path(__file__).with_name("icon-64.png")
         if icon.exists():
-            self._icon = tk.PhotoImage(master=self.window, file=str(icon))
+            self._icon = load_image(self.window, icon)
             ttk.Label(header, image=self._icon, style="Body.TLabel").pack(
                 side="left", padx=(0, px(16)))
         titles = ttk.Frame(header, style="Surface.TFrame")

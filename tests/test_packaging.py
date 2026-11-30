@@ -1,3 +1,4 @@
+import base64
 import configparser
 import importlib.util
 import json
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 from xml.etree import ElementTree
 
-from netaide import __version__, app, privileged, system_ops
+from netaide import __version__, app, privileged, system_ops, theme
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
@@ -71,13 +72,11 @@ class DependencyTest(unittest.TestCase):
 class WindowIconTest(unittest.TestCase):
     def test_source_run_sets_the_bundled_icon(self):
         root = mock.Mock()
-        with mock.patch.object(app.tk, "PhotoImage") as image:
+        with mock.patch.object(theme.tk, "PhotoImage") as image:
             app.set_window_icon(root, "linux")
-        loaded = [Path(call.kwargs["file"]) for call in image.call_args_list]
-        self.assertEqual([p.name for p in loaded], ["icon-128.png", "icon-64.png"])
-        for path in loaded:
-            self.assertEqual(path.parent, PACKAGE)
-            self.assertTrue(path.exists())
+        loaded = [base64.b64decode(call.kwargs["data"]) for call in image.call_args_list]
+        self.assertEqual(
+            loaded, [(PACKAGE / f"icon-{size}.png").read_bytes() for size in (128, 64)])
         root.iconphoto.assert_called_once()
 
     def test_bundled_icons_match_the_installer_icons(self):
@@ -90,6 +89,21 @@ class WindowIconTest(unittest.TestCase):
         root = mock.Mock()
         app.set_window_icon(root, "darwin")
         root.iconphoto.assert_not_called()
+
+
+class LoadImageTest(unittest.TestCase):
+    def test_tk_is_never_asked_to_read_a_file(self):
+        # Windows runners now and then fail, without a message, when Tk opens an image itself.
+        for source in PACKAGE.glob("*.py"):
+            self.assertNotIn("file=str(", source.read_text(encoding="utf-8"), source.name)
+
+    def test_a_failure_names_the_image_and_keeps_what_tk_recorded(self):
+        master = mock.Mock()
+        master.tk.eval.return_value = "while creating the image"
+        with mock.patch.object(theme.tk, "PhotoImage", side_effect=theme.tk.TclError("")), \
+                self.assertRaisesRegex(
+                    theme.tk.TclError, "icon-64.png.*while creating the image"):
+            theme.load_image(master, PACKAGE / "icon-64.png")
 
 
 class IconTest(unittest.TestCase):

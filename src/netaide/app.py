@@ -450,7 +450,7 @@ class App:
             side="right", padx=(0, px(8)))
         icon = Path(__file__).with_name("icon-64.png")
         if icon.exists():
-            image = tk.PhotoImage(master=self.root, file=str(icon))
+            image = palette.load_image(self.root, icon)
             self._logo = image if self.theme.scale >= 1.5 else image.subsample(2)
             ttk.Label(heading, image=self._logo).pack(side="left", padx=(0, px(12)))
         titles = ttk.Frame(heading)
@@ -1048,7 +1048,7 @@ def set_window_icon(root, platform=sys.platform):
     folder = Path(__file__).parent
     paths = [folder / f"icon-{size}.png" for size in (128, 64)]
     if all(path.exists() for path in paths):
-        root._icons = [tk.PhotoImage(master=root, file=str(path)) for path in paths]
+        root._icons = [palette.load_image(root, path) for path in paths]
         root.iconphoto(True, *root._icons)
 
 
