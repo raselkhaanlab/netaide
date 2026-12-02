@@ -1,7 +1,7 @@
 # Features
 
 A desktop toolkit that helps developers manage and troubleshoot local networking, from host
-mappings and DNS to connections and ports. How to use each feature is in the
+mappings and DNS to connections, ports and local HTTPS names. How to use each feature is in the
 [user guide](USER_GUIDE.md).
 
 ## Hosts file
@@ -51,6 +51,18 @@ mappings and DNS to connections and ports. How to use each feature is in the
 | Administrator view | Read every owner, and stop another user's process |
 | Docker and services | Show the right stop command, ready to copy |
 | Protection | Never stop parts of the operating system or the app itself |
+
+## Routes
+
+| Feature | What it does |
+|---------|--------------|
+| Names over HTTPS | Reach a program on this computer as `https://app.test` or `https://app.localhost`, with no port |
+| Private proxy | A proxy that only NetAide uses; it stops when NetAide closes and never touches another one |
+| Limited certificate | A certificate made on your computer that is valid only for `.test` and `.localhost` |
+| One-step setup | Trust it in the system and in Chrome and Firefox (Linux), with a checklist of what is done |
+| Hosts names | `.test` names are added to the hosts file in one step, after you agree; `.localhost` needs none |
+| Port checks | Say which program holds ports 80 and 443 if the proxy cannot start |
+| Remove | **Remove proxy setup** takes away the trust, the certificate and its key |
 
 ## Application
 

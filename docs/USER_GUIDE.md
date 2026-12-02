@@ -8,6 +8,7 @@ A short guide to every part of the app. The [feature list](FEATURES.md) gives th
 - [Domain tools](#domain-tools)
 - [Profiles](#profiles)
 - [Ports](#ports)
+- [Routes](#routes)
 - [Settings and About](#settings-and-about)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Saving, permissions and your data](#saving-permissions-and-your-data)
@@ -16,8 +17,8 @@ A short guide to every part of the app. The [feature list](FEATURES.md) gives th
 
 ## Before you start
 
-Start the app as a normal user. The window has four tabs: **Hosts**, **Domain tools**, **Profiles**
-and **Ports**. The bar at the bottom shows the result of the last action and holds **Flush DNS**.
+Start the app as a normal user. The window has five tabs: **Hosts**, **Domain tools**, **Profiles**,
+**Ports** and **Routes**. The bar at the bottom shows the result of the last action and holds **Flush DNS**.
 
 The app asks for your password, or an administrator confirmation on Windows, only when an action
 needs it. If you cancel that prompt, nothing changes.
@@ -144,6 +145,35 @@ A service manager may start a program again; the app tells you when the port is 
 | Free a busy port | **Ports** tab, type the port number, select the row, **Stop process** |
 | See who holds an unknown port | **Ports** tab, **Show all (admin)** |
 
+## Routes
+
+Routes let you reach a program on this computer by a name over HTTPS instead of `localhost:3000`.
+Add a route such as `app.test` with the port the program listens on, and open `https://app.test/`.
+Names must end in `.test` or `.localhost`. The program itself speaks plain HTTP; the proxy adds the
+HTTPS. Ports 80 and 443 are used by the proxy, so a route cannot point at them.
+
+**Set up** (once) makes a certificate on your computer, valid only for `.test` and `.localhost`, and
+trusts it in the system and in Chrome and Firefox. It asks for your administrator password once.
+The checklist at the top shows what is done. Restart your browsers after the first setup.
+
+**Start proxy** starts the private proxy. If a `.test` name is not in the hosts file, NetAide asks
+once and adds all of them in one save; `.localhost` names need no entry. The proxy runs only while
+NetAide is open. If ports 80 or 443 are in use, the message names the program that holds them; stop
+it on the **Ports** tab.
+
+Changing a route while the proxy runs restarts it, which ends open connections such as WebSockets.
+**Turn off** keeps a route but takes it out of the proxy. Removing a route does not remove its line
+in the hosts file; do that on the **Hosts** tab.
+
+**Remove proxy setup** stops the proxy, takes the certificate out of the system and your browsers,
+and deletes the certificate and its key. Your routes and hosts lines stay. If you cancel the
+password prompt, nothing is deleted, so you can try again.
+
+| Task | How |
+|------|-----|
+| Reach a program as `https://app.test` | **Routes** tab, **Set up**, **Add route**, **Start proxy** |
+| Stop trusting the certificate | **Routes** tab, **Remove proxy setup** |
+
 ## Settings and About
 
 **Settings** chooses the appearance (System, Light, Dark or High contrast) and the text size.
@@ -160,7 +190,7 @@ On macOS use Cmd in place of Ctrl.
 | Ctrl+F | Search |
 | Ctrl+A | Select all text in a field |
 | Ctrl+L | Check a domain |
-| Ctrl+1 to Ctrl+4 | Hosts, Domain tools, Profiles and Ports tabs |
+| Ctrl+1 to Ctrl+5 | Hosts, Domain tools, Profiles, Ports and Routes tabs |
 | Enter | Edit the selected row |
 | Delete | Delete or unblock the selection |
 | Ctrl+R, F5 | Reload the file or the port list |
@@ -217,12 +247,21 @@ copied to the new folder the first time NetAide starts. The old folder is left i
 | A lookup gets no answer | Check your connection or choose a longer timeout |
 | A port is taken but not listed | **Ports**, then **Show all (admin)** |
 | A stopped program comes back | Stop the service or container that starts it |
+| The Routes tab asks for a package | Install `python3-cryptography` 41 or newer, as the tab says |
+| Start proxy says a port is in use | Stop the program it names on the **Ports** tab |
+| A browser warns about the certificate | **Set up** again, then restart the browser |
 
 ## Limitations
 
 - Blocking covers the exact name, not its subdomains.
 - The table shows the first 1000 matching rows; search to reach the others.
 - Commented-out entries are not listed.
+- Routes: only `.test` and `.localhost` names, HTTP programs behind the proxy, and no routes to
+  ports 80 and 443.
+- Routes: Chrome and Firefox are set up automatically on Linux only. On macOS and Windows the
+  system trusts the certificate, which covers most browsers; Firefox may still warn.
+- Routes: the proxy on Windows and macOS, and starting it without administrator rights on macOS,
+  have not been tested on those systems yet.
 - Browsers can keep their own DNS cache; restart the browser if it still uses an old address.
 - Windows security software may block changes to the hosts file.
 - Screen readers cannot read Tkinter windows.

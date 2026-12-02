@@ -3,8 +3,9 @@
 # NetAide
 
 A desktop toolkit that helps developers manage and troubleshoot local networking, from host
-mappings and DNS to connections and ports. For Linux, macOS and Windows. Written in Python with
-Tkinter; [psutil](https://github.com/giampaolo/psutil) is its only library beyond the standard one.
+mappings and DNS to connections, ports and local HTTPS names. For Linux, macOS and Windows. Written
+in Python with Tkinter; [psutil](https://github.com/giampaolo/psutil) and
+[cryptography](https://github.com/pyca/cryptography) are its only libraries beyond the standard one.
 
 ![Main window, light theme](docs/images/main-light.png)
 
@@ -32,6 +33,7 @@ Tkinter; [psutil](https://github.com/giampaolo/psutil) is its only library beyon
 - **Domain tools:** see where a name points and who answered; test port, TLS, certificate and HTTP
 - **Profiles:** keep sets such as dev, staging and prod and switch one into the hosts file
 - **Ports:** find which program holds a port and stop it
+- **Routes:** reach local programs by a name over HTTPS, such as `https://app.test`
 - Light, dark and high contrast appearance, adjustable text size and full keyboard control
 
 ## Documentation
@@ -48,7 +50,8 @@ need no separate Python on Windows or macOS.
 
 | System | File |
 |--------|------|
-| Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later | `netaide_<version>_all.deb` |
+| Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later, 64-bit Intel or AMD | `netaide_<version>_amd64.deb` |
+| The same, on an ARM processor | `netaide_<version>_arm64.deb` |
 | Windows, 64-bit | `NetAide-Setup-<version>.exe` |
 | Mac with Apple silicon | `NetAide-<version>-arm64.pkg` |
 | Mac with an Intel processor | `NetAide-<version>-x86_64.pkg` |
@@ -63,13 +66,18 @@ The installers are not code-signed, so Windows and macOS warn before the first i
 2. Install it. Keep the `./`, otherwise `apt` searches online for that name.
 
    ```bash
-   sudo apt install ./netaide_<version>_all.deb
+   sudo apt install ./netaide_<version>_amd64.deb
    ```
 
 3. Open the application menu and search for **NetAide**, or run `netaide`.
 
 To update, install the newer file the same way. Other distributions can
 [run from source](#run-from-source).
+
+The Routes tab also needs the Python package `cryptography` 41 or newer and, for Chrome and
+Firefox, `libnss3-tools`. The package recommends both, so `apt` installs them where it can. Debian 12
+and Ubuntu 22.04 have an older `cryptography`: everything except the Routes tab works there, and the
+tab says what to install.
 
 ### Windows
 
@@ -104,6 +112,9 @@ Right-click the **NetAide** icon in the application menu or dock, choose
 sudo apt remove netaide
 ```
 
+Removing the package also stops the system from trusting the NetAide certificate. To remove it from
+Chrome and Firefox as well, choose **Remove proxy setup** on the Routes tab before you uninstall.
+
 Optional, to remove your history, settings and the last backup:
 
 ```bash
@@ -116,10 +127,15 @@ sudo rm -f /etc/hosts.netaide.bak
 1. Open **Settings > Apps > Installed apps**.
 2. Find **NetAide**, open its menu and choose **Uninstall**.
 
+The uninstaller also removes the NetAide certificate from the Windows trusted list.
+
 Optional: delete the folder `%APPDATA%\NetAide` (history and settings) and the file
 `C:\Windows\System32\drivers\etc\hosts.netaide.bak` (needs administrator rights).
 
 ### macOS
+
+If you used the Routes tab, choose **Remove proxy setup** there first: macOS has no uninstaller
+to do it for you.
 
 ```bash
 sudo rm -rf "/Applications/NetAide.app"
@@ -188,6 +204,16 @@ src/netaide/
     profile_panel.py  the Profiles page and editor
     profiles.py       saved profiles and the block in the hosts file
     ports_panel.py    the Ports page
+    routes_panel.py   the Routes page
+    routes_controller.py  what the Routes page does: routes, setup, start and stop
+    routes_support.py checks that the Routes page can run; loads it only then
+    proxy.py          routes, names and the proxy's settings file
+    proxy_service.py  starts and stops the private proxy
+    proxy_ca.py       makes the private certificate
+    trust.py          trusts or removes the certificate; runs as administrator
+    trust_admin.py    asks that administrator helper
+    browser_trust.py  trusts the certificate in Chrome and Firefox (Linux)
+    executables.py    tells what a program file is made for
     ports.py          listening ports and stopping processes; also runs as administrator
     ports_admin.py    asks that administrator helper
     dropdown.py       dropdown list and select button
@@ -204,7 +230,8 @@ docs/                 feature list, user guide, screenshots and decisions
 ```
 
 `privileged.py` is passed to Python as source text when it is elevated, so it must import only the
-standard library.
+standard library. `trust.py` is the one exception: it also uses `cryptography`, to check the
+certificate before it trusts it.
 
 ## Building installers
 
@@ -212,12 +239,14 @@ Build each installer on the system it targets. Output goes to `dist/`.
 
 | System | Needs | Command |
 |--------|-------|---------|
-| Linux | `dpkg-deb` | `uv run python packaging/build_deb.py` |
+| Linux | `dpkg-deb`, network for the proxy program | `uv run python packaging/build_deb.py --arch amd64` |
 | Windows | Inno Setup 6 | `uv run --group build python packaging/build_frozen.py` |
 | macOS | nothing extra | `uv run --group build python packaging/build_frozen.py` |
 
 The **Installers** GitHub Actions workflow builds all of them and attaches them to the run. Start it
-by hand or push a `v*` tag. The version is set in `src/netaide/__init__.py`.
+by hand or push a `v*` tag. The proxy program is fetched at build time and must match
+`packaging/caddy.lock`; see [Updating Caddy](CONTRIBUTING.md#updating-caddy).
+The version is set in `src/netaide/__init__.py`.
 
 ## Contributing
 

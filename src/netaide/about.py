@@ -6,7 +6,7 @@ VERSION = __version__
 NAME = "NetAide"
 SUMMARY = (
     "A desktop toolkit that helps developers manage and troubleshoot local networking, from "
-    "host mappings and DNS to connections and ports."
+    "host mappings and DNS to connections, ports and local HTTPS names."
 )
 AUTHOR = "Md Rasel Khan"
 EMAIL = "mdraselkhanparla@gmail.com"
