@@ -2127,7 +2127,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.shown_pages(), ["hosts"])
         self.assertEqual(
             [tab.cget("text") for tab in self.app.tabs.values()],
-            ["Hosts", "Domain tools", "Profiles", "Ports"])
+            ["Hosts", "Domain tools", "Profiles", "Ports", "Routes"])
         self.app.tabs["domain"].invoke()
         self.assertEqual(self.shown_pages(), ["domain"])
         self.app.tabs["hosts"].invoke()

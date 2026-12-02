@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 import threading
 import tkinter as tk
 import webbrowser
@@ -18,6 +19,7 @@ from . import (
     privileged,
     probe,
     resolver,
+    routes_support,
     system_ops,
 )
 from . import history as history_store
@@ -36,6 +38,7 @@ SYSTEM_CHECK_MS = 3000
 ROW_LIMIT = 1000
 PAGES = (
     ("Hosts", "hosts"), ("Domain tools", "domain"), ("Profiles", "profiles"), ("Ports", "ports"),
+    ("Routes", "routes"),
 )
 THEME_CHOICES = (("System", "system"), ("Light", "light"), ("Dark", "dark"),
                  ("High contrast", "contrast"))
@@ -44,7 +47,7 @@ TONE_COLORS = {"idle": "muted", "busy": "warning", "success": "success", "error"
 
 class App:
     def __init__(self, root, system, messages=None, history=None, settings=None,
-                 detect=lambda: None, recent=None, profiles=None):
+                 detect=lambda: None, recent=None, profiles=None, routes=None):
         self.root = root
         self.system = system
         self.history = history or history_store.History()
@@ -78,6 +81,12 @@ class App:
         self.port_selected = None
         self.port_error = ""
         self.port_busy = False
+        self.routes_ctl = routes or routes_support.make_controller(
+            Path(tempfile.gettempdir()) / "netaide-no-proxy-data")
+        self.routes_status = None
+        self.routes_busy = False
+        self.routes_note = ""
+        self.routes_selected = None
         self.recent = recent or history_store.RecentNames()
         self.resolve = resolver.lookup
         self.dns_origin = dnsinfo.origin
@@ -114,6 +123,7 @@ class App:
         self.search_field.focus_set()
         root.bind("<FocusIn>", lambda event: event.widget is root and self.check_system(), add="+")
         root.bind("<Destroy>", self._stop_timers, add="+")
+        root.bind("<Destroy>", self._stop_proxy, add="+")
         self._watch_system()
 
     def _later(self, name, delay, action):
@@ -124,6 +134,15 @@ class App:
             return
         for timer in self._timers.values():
             self.root.after_cancel(timer)
+
+    def _stop_proxy(self, event):
+        if event.widget is not self.root:
+            return
+        try:
+            if self.routes_ctl:
+                self.routes_ctl.stop()
+        except Exception:
+            pass
 
     def _watch_system(self):
         self.check_system()
@@ -208,6 +227,8 @@ class App:
                 self._focus_tool()
             elif page == "ports":
                 self.ports_panel.search.focus_set()
+            elif page == "routes":
+                self.routes_panel.tree.focus_set()
             else:
                 (self.tree if focused_table else self.search_field).focus_set()
         else:
@@ -229,6 +250,7 @@ class App:
         self.profile_panel.retheme(self.theme)
         self.profile_panel.refresh()
         self.ports_panel.retheme(self.theme)
+        self.routes_panel.retheme(self.theme)
 
     def _colour_rows(self):
         colors = self.theme.colors
@@ -297,10 +319,14 @@ class App:
                 page.pack_forget()
         if self.page.get() == "ports":
             self.ports_panel.refresh()
+        elif self.page.get() == "routes":
+            self.routes_panel.refresh()
 
     def reload_current(self):
         if self.page.get() == "ports":
             self.ports_panel.refresh()
+        elif self.page.get() == "routes":
+            self.routes_panel.refresh()
         else:
             self.reload()
 
@@ -329,6 +355,7 @@ class App:
             f"{modifier}-n": self.add_dialog,
             f"{modifier}-b": self.block_dialog,
             f"{modifier}-Key-4": lambda: self.page.set("ports"),
+            f"{modifier}-Key-5": lambda: self.page.set("routes"),
             f"{modifier}-r": self.reload_current,
             f"{modifier}-F": self.flush,
             f"{modifier}-comma": self.open_settings,
@@ -375,7 +402,7 @@ class App:
         rows = (
             (f"{key}N", "Add an entry"), (f"{key}B", "Block a host"),
             (f"{key}F", "Search"), (f"{key}L", "Check what a domain resolves to"),
-            (f"{key}1 to {key}4", "Switch tabs"),
+            (f"{key}1 to {key}5", "Switch tabs"),
             ("Enter", "Edit the selected row"),
             ("Delete", "Delete or unblock the selection"),
             (f"{key}R or F5", "Reload the file or the port list"),
@@ -425,6 +452,7 @@ class App:
         self.profile_panel = ProfilePanel(self.theme, self.pages["profiles"], self)
         self.profile_panel.refresh()
         self.ports_panel = PortsPanel(self.theme, self.pages["ports"], self)
+        self.routes_panel = routes_support.make_panel(self.theme, self.pages["routes"], self)
         self.pages[self.page.get()].pack(fill="both", expand=True)
         # Swapped only once complete, with no redraw between, so the window never shows empty.
         if previous:
@@ -1058,6 +1086,8 @@ def main(argv=None):
         sys.exit(privileged.main(argv[1:]))
     if argv[:1] == [ports_admin.HELPER_FLAG]:
         sys.exit(port_tools.main(argv[1:]))
+    if argv[:1] == [routes_support.TRUST_FLAG]:
+        sys.exit(routes_support.run_trust_helper(argv[1:]))
     parser = argparse.ArgumentParser(description="Manage the hosts file and test connections.")
     parser.add_argument("--hosts-file", help="use another file instead of the system hosts file")
     parser.add_argument("--version", action="version", version=f"NetAide {VERSION}")
@@ -1078,7 +1108,8 @@ def main(argv=None):
         settings=settings_store.Settings(data / "settings.json"),
         detect=settings_store.system_theme,
         recent=history_store.RecentNames(data / "lookups.json"),
-        profiles=profile_store.Store(data / "profiles.json"))
+        profiles=profile_store.Store(data / "profiles.json"),
+        routes=routes_support.make_controller(routes_support.folder_of(data)))
     root.mainloop()
 
 
