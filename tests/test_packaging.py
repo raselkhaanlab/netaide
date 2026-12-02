@@ -66,7 +66,9 @@ class DependencyTest(unittest.TestCase):
 
     def test_frozen_builds_ship_the_library_licence(self):
         script = (PACKAGING / "build_frozen.py").read_text(encoding="utf-8")
-        self.assertIn('"--copy-metadata", "psutil"', script)
+        for library in ("psutil", "cryptography"):
+            self.assertIn(f'"{library}"', script)
+        self.assertIn('"--copy-metadata", library', script)
 
 
 class WindowIconTest(unittest.TestCase):
@@ -250,6 +252,8 @@ class DebTest(unittest.TestCase):
                 "NetAide needs administrator rights to change the hosts file or flush DNS",
             "/usr/libexec/netaide/netaide-ports-helper":
                 "NetAide needs administrator rights to see or stop programs that use ports",
+            "/usr/libexec/netaide/netaide-trust-helper":
+                "NetAide needs administrator rights to trust or remove its local certificate",
         })
         self.assertEqual(self.policy().findtext("icon_name"), "netaide")
 
@@ -285,6 +289,156 @@ class DebTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), f"NetAide {__version__}")
 
 
+def fake_program(machine):
+    head = bytearray(64)
+    head[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<H", head, 18, machine)
+    return bytes(head) + b"program"
+
+
+@unittest.skipUnless(shutil.which("dpkg-deb"), "needs dpkg-deb")
+class DebWithProxyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name)
+        cls.module = load(PACKAGING / "build_deb.py")
+        cls.caddy = cls.folder / "caddy"
+        cls.caddy.write_bytes(fake_program(183))
+        (cls.folder / "caddy-LICENSE.txt").write_text("Apache licence text")
+        cls.package = cls.module.build(cls.folder / "dist", "arm64", cls.caddy)
+        cls.tree = cls.folder / "tree"
+        subprocess.run(["dpkg-deb", "-x", cls.package, cls.tree], check=True)
+        cls.control = cls.folder / "control"
+        subprocess.run(["dpkg-deb", "-e", cls.package, cls.control], check=True)
+
+    def field(self, name):
+        return subprocess.run(
+            ["dpkg-deb", "-f", self.package, name], capture_output=True, text=True,
+            check=True).stdout.strip()
+
+    def test_package_is_for_one_processor(self):
+        self.assertEqual(self.package.name, f"netaide_{__version__}_arm64.deb")
+        self.assertEqual(self.field("Architecture"), "arm64")
+
+    def test_the_program_is_installed_where_the_app_looks(self):
+        program = self.tree / "usr/libexec/netaide/caddy"
+        self.assertEqual(program.read_bytes(), self.caddy.read_bytes())
+        self.assertEqual(program.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(system_ops.PROXY_PROGRAM, Path("/usr/libexec/netaide/caddy"))
+
+    def test_the_removal_script_is_valid_and_runs_from_the_package(self):
+        script = self.control / "postrm"
+        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(subprocess.run(["sh", "-n", script]).returncode, 0)
+
+    def run_postrm(self, action, anchors_exist=True):
+        anchors = self.folder / f"anchors-{action}"
+        anchors.mkdir(exist_ok=True)
+        ours = anchors / "netaide-local-ca-0123456789abcdef.crt"
+        theirs = anchors / "company.crt"
+        ours.write_text("root")
+        theirs.write_text("keep")
+        bin_folder = self.folder / f"bin-{action}"
+        bin_folder.mkdir(exist_ok=True)
+        log = self.folder / f"log-{action}"
+        tool = bin_folder / "update-ca-certificates"
+        tool.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+        tool.chmod(0o755)
+        text = (self.control / "postrm").read_text().replace(
+            "/usr/local/share/ca-certificates", str(anchors))
+        script = self.folder / f"postrm-{action}"
+        script.write_text(text)
+        result = subprocess.run(
+            ["sh", script, action], capture_output=True, text=True,
+            env={"PATH": f"{bin_folder}:/usr/bin:/bin"})
+        return result, ours, theirs, log
+
+    def test_remove_and_purge_delete_only_our_root_and_rebuild_the_list(self):
+        for action in ("remove", "purge"):
+            with self.subTest(action):
+                result, ours, theirs, log = self.run_postrm(action)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(ours.exists())
+                self.assertTrue(theirs.exists())
+                self.assertEqual(log.read_text().strip(), "--fresh")
+
+    def test_an_upgrade_keeps_the_trust(self):
+        result, ours, _theirs, log = self.run_postrm("upgrade")
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(ours.exists())
+        self.assertFalse(log.exists())
+
+    def test_the_program_ships_with_its_licence(self):
+        licence = self.tree / "usr/share/doc/netaide/caddy-LICENSE.txt"
+        self.assertEqual(licence.read_text(), "Apache licence text")
+        self.assertEqual(licence.stat().st_mode & 0o777, 0o644)
+
+    def test_the_proxy_may_use_the_web_ports_after_every_install(self):
+        script = self.control / "postinst"
+        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+        text = script.read_text()
+        self.assertIn("setcap cap_net_bind_service=+ep /usr/libexec/netaide/caddy", text)
+        self.assertIn('"$1" = configure', text)
+        self.assertEqual(subprocess.run(["sh", "-n", script]).returncode, 0)
+
+    def test_a_failed_setcap_does_not_stop_the_install(self):
+        bin_folder = self.folder / "bin"
+        bin_folder.mkdir()
+        setcap = bin_folder / "setcap"
+        setcap.write_text("#!/bin/sh\nexit 1\n")
+        setcap.chmod(0o755)
+        text = (self.control / "postinst").read_text().replace(
+            "/usr/libexec/netaide/caddy", str(self.caddy))
+        script = self.folder / "postinst-copy"
+        script.write_text(text)
+        result = subprocess.run(
+            ["sh", script, "configure"], capture_output=True, text=True,
+            env={"PATH": f"{bin_folder}:/usr/bin:/bin"})
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("ports 80 and 443", result.stderr)
+
+    def test_the_libraries_for_routes_are_suggested_not_required(self):
+        self.assertIn("python3-cryptography (>= 41)", self.field("Recommends"))
+        self.assertIn("libnss3-tools", self.field("Recommends"))
+        self.assertNotIn("cryptography", self.field("Depends"))
+        self.assertIn("libcap2-bin", self.field("Depends"))
+
+    def test_the_trust_helper_is_installed_and_runs_the_trust_module(self):
+        helper = self.tree / "usr/libexec/netaide/netaide-trust-helper"
+        self.assertEqual(helper.stat().st_mode & 0o777, 0o755)
+        self.assertIn("from netaide import trust", helper.read_text())
+
+    def test_a_program_for_another_processor_is_refused(self):
+        wrong = self.folder / "wrong"
+        wrong.write_bytes(fake_program(62))
+        with self.assertRaises(ValueError):
+            self.module.build(self.folder / "other", "arm64", wrong)
+
+    def test_a_program_that_is_not_for_linux_is_refused(self):
+        wrong = self.folder / "mac"
+        wrong.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(60))
+        with self.assertRaises(ValueError):
+            self.module.build(self.folder / "other", "arm64", wrong)
+
+    def test_the_processor_and_the_program_go_together(self):
+        with self.assertRaises(ValueError):
+            self.module.build(self.folder / "other", "arm64")
+        with self.assertRaises(ValueError):
+            self.module.build(self.folder / "other", None, self.caddy)
+
+
+class LinuxWorkflowTest(unittest.TestCase):
+    def test_each_processor_builds_and_installs_on_its_own_runner(self):
+        text = (ROOT / ".github/workflows/installers.yml").read_text(encoding="utf-8")
+        linux = text[text.index("  linux:"):text.index("  windows:")]
+        for needed in ("ubuntu-latest", "ubuntu-24.04-arm", "arch: amd64", "arch: arm64",
+                       "build_deb.py --arch ${{ matrix.arch }}", "apt-get install -y",
+                       "caddy version", "getcap"):
+            self.assertIn(needed, linux)
+
+
 class ModuleEntryTest(unittest.TestCase):
     def test_package_runs_as_a_module(self):
         result = subprocess.run(
@@ -308,11 +462,25 @@ class MacInstallerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             dist, work = Path(folder, "dist"), Path(folder, "build")
             (dist / "NetAide.app").mkdir(parents=True)
+            made = Path(folder, "made")
+            made.mkdir()
+            (made / "caddy").write_bytes(b"program")
+            (made / "caddy-LICENSE.txt").write_text("licence")
             with mock.patch.multiple(builder, run=record, DIST=dist, WORK=work,
-                                     freeze=lambda *a: None), \
+                                     freeze=lambda *a: None,
+                                     fetch_caddy=lambda: made / "caddy"), \
                     mock.patch.object(builder.subprocess, "check_output", return_value="arm64\n"):
                 builder.macos(Path(folder))
             plist = plistlib.loads((work / "component.plist").read_bytes())
+            contents = dist / "NetAide.app" / "Contents"
+            self.assertEqual((contents / "MacOS/caddy").read_bytes(), b"program")
+            self.assertEqual((contents / "Resources/caddy-LICENSE.txt").read_text(), "licence")
+        program = str(contents / "MacOS/caddy")
+        signing = [command for command in commands if command[0] == "codesign"]
+        self.assertEqual([command[-1] for command in signing],
+                         [program, str(dist / "NetAide.app")])
+        self.assertLess(commands.index(signing[-1]),
+                        next(n for n, command in enumerate(commands) if command[0] == "pkgbuild"))
         build = commands[-1]
         self.assertEqual(build[0], "pkgbuild")
         self.assertEqual(build[build.index("--install-location") + 1], "/Applications")
@@ -332,6 +500,38 @@ class WindowsInstallerTest(unittest.TestCase):
         self.assertIn(r"{autoprograms}\NetAide", script)
         self.assertIn("UninstallDisplayIcon", script)
         self.assertIn("{#AppVersion}", script)
+
+    def test_uninstall_takes_the_root_out_of_the_windows_store(self):
+        script = (PACKAGING / "windows.iss").read_text(encoding="utf-8")
+        self.assertIn("[UninstallRun]", script)
+        self.assertIn('-delstore Root ""NetAide Local CA""', script)
+
+    def test_script_refuses_32_bit_windows_and_takes_the_whole_folder(self):
+        script = (PACKAGING / "windows.iss").read_text(encoding="utf-8")
+        self.assertIn("ArchitecturesAllowed=x64compatible", script)
+        self.assertIn(r'Source: "..\dist\NetAide\*"', script)
+        self.assertIn("recursesubdirs", script)
+
+    def test_the_program_and_its_licence_are_copied_into_the_folder_the_app_looks_in(self):
+        builder = load(PACKAGING / "build_frozen.py")
+        with tempfile.TemporaryDirectory() as folder:
+            made = Path(folder, "made")
+            made.mkdir()
+            (made / "caddy.exe").write_bytes(b"program")
+            (made / "caddy-LICENSE.txt").write_text("licence")
+            app = Path(folder, "dist", "NetAide")
+            found = builder.bundle_caddy(made / "caddy.exe", app, app)
+            self.assertEqual(found, app / "caddy.exe")
+            self.assertEqual((app / "caddy-LICENSE.txt").read_text(), "licence")
+            from netaide import routes_controller
+            self.assertIn(app / "caddy.exe", routes_controller.caddy_candidates(
+                "win32", frozen=True, executable=app / "NetAide.exe"))
+
+    def test_workflow_installs_each_installer_and_runs_its_program(self):
+        text = (ROOT / ".github/workflows/installers.yml").read_text(encoding="utf-8")
+        for needed in ("caddy.exe\" version", "caddy-LICENSE.txt", "/VERYSILENT",
+                       "installer -pkg", "MacOS/caddy version", "codesign --verify"):
+            self.assertIn(needed, text)
 
 
 if __name__ == "__main__":
