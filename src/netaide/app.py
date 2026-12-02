@@ -420,7 +420,7 @@ class App:
         limit_w = root.winfo_screenwidth() - 80
         limit_h = root.winfo_screenheight() - 120
         root.minsize(min(px(760), limit_w), min(px(620), limit_h))
-        self.initial_size = min(px(960), limit_w), min(px(750), limit_h)
+        self.initial_size = min(px(960), limit_w), min(px(780), limit_h)
         width = max(root.winfo_width(), self.initial_size[0])
         height = max(root.winfo_height(), self.initial_size[1])
         root.geometry(f"{min(width, limit_w)}x{min(height, limit_h)}")
