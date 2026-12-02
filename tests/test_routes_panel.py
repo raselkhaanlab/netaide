@@ -216,7 +216,8 @@ class TabTest(PanelTest):
         self.app.tabs["routes"].invoke()
         self.settle()
         self.assertEqual(self.app.page.get(), "routes")
-        self.assertIn("Ctrl+1 to Ctrl+5", [row[0] for row in self.shortcut_rows()])
+        key = self.app.modifier
+        self.assertIn(f"{key}1 to {key}5", [row[0] for row in self.shortcut_rows()])
 
     def shortcut_rows(self):
         with mock.patch.object(app.dialogs, "ShortcutsDialog") as dialog:

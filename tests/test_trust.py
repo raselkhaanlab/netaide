@@ -139,6 +139,7 @@ class RequestTest(Case):
         huge.write_bytes(b"x" * (trust.MAX_BYTES + 1))
         self.assertEqual(self.main("install", str(huge), self.print), trust.BAD_REQUEST)
 
+    @unittest.skipIf(os.name == "nt", "links and pipes are checked on systems that have them")
     def test_only_a_plain_file_is_read(self):
         link = self.folder / "link.crt"
         link.symlink_to(self.path)
@@ -188,7 +189,8 @@ class LinuxTest(Case):
     def test_debian_style_install_writes_one_readable_file_and_updates_the_list(self):
         self.assertEqual(self.main("install", str(self.path), self.print), trust.OK)
         self.assertEqual(self.anchor().read_bytes(), self.path.read_bytes())
-        self.assertEqual(stat.S_IMODE(self.anchor().stat().st_mode), 0o644)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(self.anchor().stat().st_mode), 0o644)
         self.assertEqual(self.run_.calls, [["update-ca-certificates"]])
         self.assertEqual([p.name for p in self.anchors.iterdir()], [self.anchor().name])
 

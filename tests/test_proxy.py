@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -134,7 +135,10 @@ class CaddyfileTest(unittest.TestCase):
                 self.build([route])
 
     def test_a_folder_name_with_characters_caddy_reads_specially_is_refused(self):
-        for path in ('/data/a"b', "/data/{env.HOME}", "/data/a\nb", "/data/a\\b"):
+        unsafe = ['/data/a"b', "/data/{env.HOME}", "/data/a\nb"]
+        if os.name != "nt":
+            unsafe.append("/data/a\\b")
+        for path in unsafe:
             with self.subTest(path=path), self.assertRaises(proxy.ProxyError):
                 proxy.caddyfile([], path, "/k", "/s")
 
