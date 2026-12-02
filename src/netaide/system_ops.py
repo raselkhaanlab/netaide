@@ -19,8 +19,11 @@ INSTALLED_APP = Path("/usr/share/netaide")
 HELPER_FOLDER = Path("/usr/libexec/netaide")
 HOSTS_HELPER = "netaide-hosts-helper"
 PORTS_HELPER = "netaide-ports-helper"
+TRUST_HELPER = "netaide-trust-helper"
+PROXY_PROGRAM = HELPER_FOLDER / "caddy"
 HOSTS_PROMPT = "NetAide needs administrator rights to change the hosts file or flush DNS"
 PORTS_PROMPT = "NetAide needs administrator rights to see or stop programs that use ports"
+TRUST_PROMPT = "NetAide needs administrator rights to trust or remove its local certificate"
 # Read once at start, so editing the file while the app runs cannot change what runs as
 # administrator. A packaged app has no source file to read.
 _HELPER_SOURCE = (
@@ -161,19 +164,25 @@ def launch(argv, platform=sys.platform):
     return result.returncode, result.stderr
 
 
-def check(code, platform, stderr):
+def exit_code(code, platform, stderr):
+    """The exit code of the helper itself; the prompt being cancelled raises Cancelled."""
     if platform == "darwin" and code:
         if "(-128)" in stderr:
             raise Cancelled("Administrator prompt was cancelled.")
         tail = stderr.strip().rsplit("(", 1)[-1].rstrip(")")
         if tail.isdigit():
             code = int(tail)
-    if code == privileged.OK:
-        return
     if (platform == "win32" and code == WINDOWS_CANCELLED) or (
         platform.startswith("linux") and code == 126
     ):
         raise Cancelled("Administrator prompt was cancelled.")
+    return code
+
+
+def check(code, platform, stderr):
+    code = exit_code(code, platform, stderr)
+    if code == privileged.OK:
+        return
     if code == privileged.STALE:
         raise StaleHosts("The hosts file was changed by something else. Nothing was saved.")
     if code == privileged.FLUSH_FAILED:
