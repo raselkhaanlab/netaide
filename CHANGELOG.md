@@ -4,6 +4,12 @@
 
 ### Added
 
+- Routes tab: reach programs on this computer by a name over HTTPS, such as `https://app.test`,
+  through a private proxy that NetAide runs; names end in `.test` or `.localhost`
+- One-step setup of a private certificate that the system and Chrome and Firefox (Linux) trust and
+  that is valid only for `.test` and `.localhost`, and **Remove proxy setup** to undo it
+- The Linux package carries the proxy program (Caddy 2.11.9) and is built per processor
+  (`amd64`, `arm64`); the Windows and macOS installers carry it too
 - Ports tab: see which program holds each TCP port and stop your own processes
 - Ports tab: read every owner and stop other users' processes with administrator rights; show the
   command for Docker containers and system services

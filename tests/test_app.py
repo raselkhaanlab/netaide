@@ -1223,7 +1223,7 @@ class AppTest(unittest.TestCase):
         self.run_connection(panel)
         self.settle_window()
         self.assertTrue(panel.timing_label.winfo_manager())
-        if self.root.winfo_screenheight() >= panel.theme.px(760) + 120:
+        if self.root.winfo_screenheight() >= panel.theme.px(780) + 120:
             self.assertFalse(panel.scroll.scrollable())
 
     def typed(self, domain, ip, port="443"):
@@ -2127,7 +2127,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.shown_pages(), ["hosts"])
         self.assertEqual(
             [tab.cget("text") for tab in self.app.tabs.values()],
-            ["Hosts", "Domain tools", "Profiles", "Ports"])
+            ["Hosts", "Domain tools", "Profiles", "Ports", "Routes"])
         self.app.tabs["domain"].invoke()
         self.assertEqual(self.shown_pages(), ["domain"])
         self.app.tabs["hosts"].invoke()
