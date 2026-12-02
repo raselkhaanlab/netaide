@@ -19,6 +19,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
+    "cryptography>=41",
     "psutil>=5.9",
 ]
 
